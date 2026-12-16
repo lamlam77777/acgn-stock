@@ -13,6 +13,7 @@ import { dbSeason, getPreviousSeason } from '/db/dbSeason';
 import { dbVariables } from '/db/dbVariables';
 import { inheritedShowLoadingOnSubscribing } from '../layout/loading';
 import { currencyFormat, setChartTheme } from '../utils/helpers';
+import { userInfoRequestOptions } from '../utils/populateUserLink';
 import { globalVariable } from '../utils/globalVariable';
 
 inheritedShowLoadingOnSubscribing(Template.seasonalReport);
@@ -867,10 +868,7 @@ function drawUserRankChart(templateInstance) {
   const userNameHash = {};
   const deferredList = _.map(rankList, (rankData) => {
     return $.ajax({
-      url: '/userInfo',
-      data: {
-        id: rankData.userId
-      },
+      ...userInfoRequestOptions(rankData.userId),
       dataType: 'json',
       success: (userData) => {
         const userName = userData.name;

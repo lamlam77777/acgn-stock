@@ -5,6 +5,8 @@ import { Counts } from 'meteor/tmeasday:publish-counts';
 import { dbLog } from '/db/dbLog';
 import { limitSubscription } from '/server/imports/utils/rateLimit';
 import { debug } from '/server/imports/utils/debug';
+import { publishWithTransformation } from '/server/imports/utils/publishWithTransformation';
+import { getViewer, maskLogFields } from '/server/imports/utils/privacy';
 
 Meteor.publish('violationCaseAssociatedLogs', function({ violationCaseId, offset }) {
   debug.log('publish violationCaseDetail');
@@ -17,11 +19,21 @@ Meteor.publish('violationCaseAssociatedLogs', function({ violationCaseId, offset
 
   const { violationCaseAssociatedLogs: dataNumberPerPage } = Meteor.settings.public.dataNumberPerPage;
 
-  return dbLog.find(filter, {
-    sort: { createdAt: -1 },
-    skip: offset,
-    limit: dataNumberPerPage
+  const viewer = getViewer(this.userId);
+
+  publishWithTransformation(this, {
+    collection: 'log',
+    cursor: dbLog.find(filter, {
+      sort: { createdAt: -1 },
+      skip: offset,
+      limit: dataNumberPerPage
+    }),
+    transform: (fields) => {
+      return maskLogFields(fields, { viewer });
+    }
   });
+
+  this.ready();
 });
 // 一分鐘最多20次
 limitSubscription('violationCaseAssociatedLogs', 20);

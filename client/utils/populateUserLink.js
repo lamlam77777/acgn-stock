@@ -1,7 +1,10 @@
 import { $ } from 'meteor/jquery';
 import { _ } from 'meteor/underscore';
+import { Meteor } from 'meteor/meteor';
+import { Accounts } from 'meteor/accounts-base';
 import { FlowRouter } from 'meteor/kadira:flow-router';
 
+import { canViewPrivateDataOf } from '/db/users';
 import { styledValidateTypeMarkHtml } from '/client/utils/helpers';
 
 const specialUserDisplayNameMap = {
@@ -10,11 +13,27 @@ const specialUserDisplayNameMap = {
   '!FSC': '金管會'
 };
 
+// 產生 /userInfo 的 ajax 參數；本人或具有特定身份組者會帶上登入憑證以取得原始名稱
+// v 參數用於避開舊版（未經雜湊處理）的瀏覽器快取
+export function userInfoRequestOptions(userId) {
+  const options = {
+    url: '/userInfo',
+    data: { id: userId, v: 2 }
+  };
+
+  const loginToken = Accounts._storedLoginToken();
+  if (loginToken && canViewPrivateDataOf(Meteor.user(), userId)) {
+    options.data.raw = 1;
+    options.headers = { 'X-Login-Token': loginToken };
+  }
+
+  return options;
+}
+
 function fetchUserInfo(userId) {
   return new Promise((resolve, reject) => {
     $.ajax({
-      url: '/userInfo',
-      data: { id: userId },
+      ...userInfoRequestOptions(userId),
       dataType: 'json',
       success: (result) => {
         resolve(result);

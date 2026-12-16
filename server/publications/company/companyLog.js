@@ -6,6 +6,7 @@ import { getCurrentRound } from '/db/dbRound';
 import { limitSubscription } from '/server/imports/utils/rateLimit';
 import { debug } from '/server/imports/utils/debug';
 import { publishTotalCount } from '/server/imports/utils/publishTotalCount';
+import { getViewer, maskLogFields } from '/server/imports/utils/privacy';
 
 Meteor.publish('companyLog', function(companyId, onlyShowMine, offset) {
   debug.log('publish companyLog', { companyId, onlyShowMine, offset });
@@ -23,6 +24,8 @@ Meteor.publish('companyLog', function(companyId, onlyShowMine, offset) {
 
   publishTotalCount('totalCountOfcompanyLog', dbLog.find(filter), this);
 
+  const viewer = getViewer(this.userId);
+
   const pageObserver = dbLog
     .find(filter, {
       sort: { createdAt: -1 },
@@ -32,10 +35,10 @@ Meteor.publish('companyLog', function(companyId, onlyShowMine, offset) {
     })
     .observeChanges({
       added: (id, fields) => {
-        this.added('log', id, fields);
+        this.added('log', id, maskLogFields(fields, { viewer }));
       },
       changed: (id, fields) => {
-        this.changed('log', id, fields);
+        this.changed('log', id, maskLogFields(fields, { viewer }));
       },
       removed: (id) => {
         this.removed('log', id);

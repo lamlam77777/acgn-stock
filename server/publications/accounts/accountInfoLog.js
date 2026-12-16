@@ -5,6 +5,8 @@ import { Counts } from 'meteor/tmeasday:publish-counts';
 import { limitSubscription } from '/server/imports/utils/rateLimit';
 import { dbLog, logTypeGroupMap } from '/db/dbLog';
 import { debug } from '/server/imports/utils/debug';
+import { publishWithTransformation } from '/server/imports/utils/publishWithTransformation';
+import { getViewer, maskLogFields } from '/server/imports/utils/privacy';
 import { dbNotifications, notificationCategories } from '/db/dbNotifications';
 
 Meteor.publish('accountInfoLog', function({ userId, logTypeGroups, offset }) {
@@ -39,12 +41,22 @@ Meteor.publish('accountInfoLog', function({ userId, logTypeGroups, offset }) {
 
   Counts.publish(this, 'accountInfoLogs', dbLog.find(filter, { fields: { _id: 1 } }), { noReady: true });
 
-  return dbLog.find(filter, {
-    sort: { createdAt: -1 },
-    skip: offset,
-    limit: Meteor.settings.public.dataNumberPerPage.accountInfoLogs,
-    disableOplog: true
+  const viewer = getViewer(this.userId);
+
+  publishWithTransformation(this, {
+    collection: 'log',
+    cursor: dbLog.find(filter, {
+      sort: { createdAt: -1 },
+      skip: offset,
+      limit: Meteor.settings.public.dataNumberPerPage.accountInfoLogs,
+      disableOplog: true
+    }),
+    transform: (fields) => {
+      return maskLogFields(fields, { viewer });
+    }
   });
+
+  this.ready();
 });
 
 // 一分鐘最多20次

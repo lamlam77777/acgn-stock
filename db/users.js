@@ -96,6 +96,22 @@ export function hasAllRoles(user, ...roles) {
   });
 }
 
+// 可檢視其他使用者原始隱私資料（IP、Email）的身份組
+export const privateDataViewerRoles = ['superAdmin', 'generalManager', 'fscMember'];
+
+// 檢查 viewer 是否可檢視 targetUserId 的原始隱私資料（本人或具有特定身份組者）
+export function canViewPrivateDataOf(viewer, targetUserId) {
+  if (! viewer) {
+    return false;
+  }
+
+  if (targetUserId && viewer._id === targetUserId) {
+    return true;
+  }
+
+  return !! hasAnyRoles(viewer, ...privateDataViewerRoles);
+}
+
 export function roleDisplayName(role) {
   return (userRoleMap[role] || { displayName: `未知的身份組成員(${role})` }).displayName;
 }

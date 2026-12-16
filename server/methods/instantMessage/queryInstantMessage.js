@@ -4,12 +4,14 @@ import { Meteor } from 'meteor/meteor';
 import { dbLog } from '/db/dbLog';
 import { limitMethod } from '/server/imports/utils/rateLimit';
 import { debug } from '/server/imports/utils/debug';
+import { getViewer, maskLogFields } from '/server/imports/utils/privacy';
 
 Meteor.methods({
   queryInstantMessage(lastTime) {
     debug.log('queryInstantMessage', lastTime);
     check(lastTime, Number);
     lastTime = Math.max(Date.now() - 60000, lastTime);
+    const viewer = getViewer(this.userId);
     const list = dbLog
       .find(
         {
@@ -30,7 +32,7 @@ Meteor.methods({
           logType: logData.logType,
           userId: logData.userId,
           companyId: logData.companyId,
-          data: logData.data,
+          data: maskLogFields(logData, { viewer }).data,
           createdAt: logTime
         };
       });

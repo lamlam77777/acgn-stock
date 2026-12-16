@@ -2,6 +2,7 @@ import { Meteor } from 'meteor/meteor';
 
 import { roleDisplayName, banTypeDescription } from '/db/users';
 import { createMetaProperty } from '/server/imports/metaTag/createMeta';
+import { maskEmail, maskUserName } from '/server/imports/utils/privacy';
 
 export function getAccountInfoMetaTag(userId) {
   const userData = userId ? getUserData(userId) : null;
@@ -20,7 +21,7 @@ function createAccountInfoMetaTag(userData) {
   metaTag += createMetaProperty('og:image', image);
   metaTag += createMetaProperty('og:image:url', image);
 
-  metaTag += createMetaProperty('og:title', `玩家 「${userData.profile.name}」`);
+  metaTag += createMetaProperty('og:title', `玩家 「${maskUserName(userData.profile.name, userData.profile.validateType)}」`);
   metaTag += createMetaProperty('og:description', createAccountInfoDescription(userData));
 
   return metaTag;
@@ -47,7 +48,7 @@ function createAccountInfoDescription(userData) {
 function showValidateType(userData) {
   switch (userData.profile.validateType) {
     case 'Google': {
-      return `【Google帳號】${userData.services.google.email}`;
+      return `【Google帳號】${maskEmail(userData.services.google.email)}`;
     }
     case 'PTT': {
       return `【PTT帳號】${userData.username}`;
