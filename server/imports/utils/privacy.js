@@ -29,16 +29,14 @@ export function maskIpAddr(ipAddr) {
   return ipAddr ? hashText(`ip:${ipAddr}`) : ipAddr;
 }
 
-// 將 email 的帳號部分換成雜湊值並保留網域，例如 abc@gmail.com -> 1a2b3c4d5e@gmail.com
+// 將 Google 帳號的 email 換成雜湊值，網域一律顯示為 @gmail.com（避免透露學校、公司等自訂網域）
+// 例如 abc@example.edu.tw -> 1a2b3c4d5e@gmail.com
 export function maskEmail(email) {
   if (! email) {
     return email;
   }
 
-  const atIndex = email.lastIndexOf('@');
-  const hash = hashText(`email:${email.toLowerCase()}`);
-
-  return atIndex < 0 ? hash : `${hash}${email.slice(atIndex)}`;
+  return `${hashText(`email:${email.toLowerCase()}`)}@gmail.com`;
 }
 
 // Google 帳號的使用者名稱即為 email
