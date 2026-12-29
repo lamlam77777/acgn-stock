@@ -3,6 +3,7 @@ import { Mongo } from 'meteor/mongo';
 import { Match } from 'meteor/check';
 import SimpleSchema from 'simpl-schema';
 
+import { NICKNAME_MAX_LENGTH } from '/common/imports/utils/nickname';
 import { banTypeList, userRoleMap, userAboutSchema } from './users';
 
 // 使用者保管庫
@@ -14,9 +15,21 @@ const schema = new SimpleSchema({
     type: String,
     allowedValues: ['archived', 'registered']
   },
-  // 使用者顯示名稱(如驗證來源為Google，則保存Email)
+  // 使用者原始認證帳號名稱(如驗證來源為Google，則保存Email)
   name: {
     type: String
+  },
+  // 使用者自訂暱稱
+  nickname: {
+    type: String,
+    min: 1,
+    max: NICKNAME_MAX_LENGTH,
+    optional: true
+  },
+  // 最後一次設定自訂暱稱的時間
+  lastNicknameChangedAt: {
+    type: Date,
+    optional: true
   },
   // 帳號驗證來源
   validateType: {

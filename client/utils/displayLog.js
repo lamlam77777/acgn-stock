@@ -66,6 +66,16 @@ Template.displayLog.helpers({
       case '登入紀錄': {
         return `${users[0]}從${data.ipAddr}登入了系統！`;
       }
+      case '修改暱稱': {
+        if (! data.oldNickname) {
+          return `【修改暱稱】${users[0]}將自訂暱稱設定為「${_.escape(data.newNickname)}」！`;
+        }
+        if (! data.newNickname) {
+          return `【修改暱稱】${users[0]}清除了自訂暱稱（原為「${_.escape(data.oldNickname)}」）！`;
+        }
+
+        return `【修改暱稱】${users[0]}將自訂暱稱由「${_.escape(data.oldNickname)}」改為「${_.escape(data.newNickname)}」！`;
+      }
       case '購買得石': {
         return `【購買得石】${users[0]}花費$${currencyFormat(data.cost)}購買了${data.amount}個${stoneDisplayName(data.stoneType)}！`;
       }
@@ -307,7 +317,7 @@ Template.displayLog.helpers({
         return `【玩家停權】${users[0]}以「${_.escape(data.reason)}」的理由禁止${users[1]}今後的所有廣告宣傳行為。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '禁止簡介': { // TODO 合併「禁止」系列與「解除」系列的 code
-        return `【玩家停權】${users[0]}以「${_.escape(data.reason)}」的理由禁止${users[1]}今後編輯個人簡介。${displayViolationCaseOrNot(data.violationCaseId)}`;
+        return `【玩家停權】${users[0]}以「${_.escape(data.reason)}」的理由禁止${users[1]}今後編輯個人資訊。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '禁任經理': { // TODO 合併「禁止」系列與「解除」系列的 code
         return `【玩家停權】${users[0]}以「${_.escape(data.reason)}」的理由禁止${users[1]}今後擔任經理人的資格。${displayViolationCaseOrNot(data.violationCaseId)}`;
@@ -325,7 +335,7 @@ Template.displayLog.helpers({
         return `【玩家復權】${users[0]}以「${_.escape(data.reason)}」的理由中止了${users[1]}的廣告宣傳禁令。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '解除簡介': { // TODO 合併「禁止」系列與「解除」系列的 code
-        return `【玩家復權】${users[0]}以「${_.escape(data.reason)}」的理由中止了${users[1]}的編輯個人簡介禁令。${displayViolationCaseOrNot(data.violationCaseId)}`;
+        return `【玩家復權】${users[0]}以「${_.escape(data.reason)}」的理由中止了${users[1]}的編輯個人資訊禁令。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '解除禁任': { // TODO 合併「禁止」系列與「解除」系列的 code
         return `【玩家復權】${users[0]}以「${_.escape(data.reason)}」的理由中止了${users[1]}禁任經理人的處置。${displayViolationCaseOrNot(data.violationCaseId)}`;
@@ -347,7 +357,7 @@ Template.displayLog.helpers({
         return `【沒收股份】${users[0]}以「${_.escape(data.reason)}」的理由將${users[1]}持有的「${company}」公司股份數量${data.stocks}給沒收了。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '清除簡介': {
-        return `【清除簡介】${users[0]}以「${_.escape(data.reason)}」的理由將${users[1]}的個人簡介給清空了。${displayViolationCaseOrNot(data.violationCaseId)}`;
+        return `【清除簡介】${users[0]}以「${_.escape(data.reason)}」的理由將${users[1]}的個人資訊給清空了。${displayViolationCaseOrNot(data.violationCaseId)}`;
       }
       case '查封關停': {
         const companyDisplay = companyId ? company : '???'; // FIXME 保管庫更新期間資料錯誤的暫時處置

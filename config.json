@@ -81,6 +81,7 @@
     "announceSalaryTime": 259200000,
     "vacationModeZombieTaxPerDay": 500,
     "minIntervalTimeBetweenVacations": 604800000,
+    "minIntervalTimeBetweenNicknameChanges": 86400000,
     "taxExpireTime": 259200000,
     "releaseStocksForNoDealTradeLogLookbackIntervalTime": 86400000,
     "miningMachineOperationTime": 86400000,

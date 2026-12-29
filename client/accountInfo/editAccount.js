@@ -31,8 +31,15 @@ Template.editAccount.helpers({
     return Template.instance().getUser();
   },
   userAbout() {
-    const { _id, about } = Template.instance().getUser();
+    const { _id, profile, about } = Template.instance().getUser();
 
-    return { _id, ...about };
+    return {
+      _id,
+      defaultName: profile.name,
+      initialNickname: profile.nickname || '',
+      nickname: profile.nickname || '',
+      lastNicknameChangedAt: profile.lastNicknameChangedAt || null,
+      ...about
+    };
   }
 });

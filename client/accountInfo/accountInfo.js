@@ -11,6 +11,7 @@ import { dbCompanies } from '/db/dbCompanies';
 import { dbEmployees } from '/db/dbEmployees';
 import { dbVips } from '/db/dbVips';
 import { roleDisplayName, getManageableRoles } from '/db/users';
+import { getUserDisplayName } from '/common/imports/utils/nickname';
 import { setPrerenderTitleReady } from '/client/utils/prerenderReady';
 
 import { inheritedShowLoadingOnSubscribing } from '../layout/loading';
@@ -40,8 +41,9 @@ Template.accountInfo.onCreated(function() {
 
   this.autorun(() => {
     const user = paramUser();
-    if (user) {
-      DocHead.setTitle(getCurrentPageFullTitle(user.profile.name));
+    const displayName = user ? getUserDisplayName(user.profile) : '';
+    if (displayName) {
+      DocHead.setTitle(getCurrentPageFullTitle(displayName));
       setPrerenderTitleReady(true);
     }
     else {

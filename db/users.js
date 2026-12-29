@@ -2,6 +2,7 @@ import { Meteor } from 'meteor/meteor';
 import { Match } from 'meteor/check';
 import SimpleSchema from 'simpl-schema';
 
+import { NICKNAME_MAX_LENGTH } from '/common/imports/utils/nickname';
 import { stoneTypeList } from './dbCompanyStones';
 
 export const banTypeList = [
@@ -9,7 +10,7 @@ export const banTypeList = [
   'deal', // 所有投資下單行為
   'chat', // 所有聊天發言行為
   'advertise', // 所有廣告宣傳行為
-  'editUserAbout', // 編輯個人簡介
+  'editUserAbout', // 編輯個人資訊
   'manager' // 擔任經理人的資格
 ];
 
@@ -24,7 +25,7 @@ export function banTypeDescription(banType) {
     case 'advertise':
       return '所有廣告宣傳行為';
     case 'editUserAbout':
-      return '編輯個人簡介';
+      return '編輯個人資訊';
     case 'manager':
       return '擔任經理人的資格';
     default:
@@ -166,6 +167,18 @@ const schema = new SimpleSchema({
       // 使用者名稱
       name: {
         type: String
+      },
+      // 使用者自訂暱稱
+      nickname: {
+        type: String,
+        min: 1,
+        max: NICKNAME_MAX_LENGTH,
+        optional: true
+      },
+      // 最後一次設定自訂暱稱的時間
+      lastNicknameChangedAt: {
+        type: Date,
+        optional: true
       },
       // 金錢數量
       money: {

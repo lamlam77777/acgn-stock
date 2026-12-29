@@ -871,13 +871,12 @@ function drawUserRankChart(templateInstance) {
       ...userInfoRequestOptions(rankData.userId),
       dataType: 'json',
       success: (userData) => {
-        const userName = userData.name;
-        if (userName.length > 13) {
-          userNameHash[rankData.userId] = userName.slice(0, 12) + '...';
-        }
-        else {
-          userNameHash[rankData.userId] = userName;
-        }
+        const userName = userData.name || '';
+        const userNameChars = Array.from(userName);
+        const truncatedName = userNameChars.length > 13
+          ? userNameChars.slice(0, 12).join('') + '...'
+          : userName;
+        userNameHash[rankData.userId] = _.escape(truncatedName);
       }
     });
   });

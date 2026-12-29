@@ -7,6 +7,7 @@ import faker from 'faker';
 import { clearUserAbout } from '/server/methods/accuse/clearUserAbout';
 import { pttUserFactory, violationCasesFactory } from '/dev-utils/factories';
 import { dbLog } from '/db/dbLog';
+import { dbUserArchive } from '/db/dbUserArchive';
 import { dbViolationCases } from '/db/dbViolationCases';
 
 describe('method clearUserAbout', function() {
@@ -30,7 +31,18 @@ describe('method clearUserAbout', function() {
       description: faker.lorem.words(),
       picture: faker.image.avatar()
     };
-    Meteor.users.update(userId, { $set: { about } });
+    Meteor.users.update(userId, {
+      $set: {
+        about,
+        'profile.nickname': '違規暱稱'
+      }
+    });
+    dbUserArchive.update(userId, {
+      $set: {
+        about,
+        nickname: '違規暱稱'
+      }
+    });
 
     currentUser = {
       _id: faker.random.uuid(),
@@ -49,6 +61,7 @@ describe('method clearUserAbout', function() {
 
     const user = Meteor.users.findOne(userId);
     expect(user.about).to.eql(about);
+    expect(user.profile.nickname).to.equal('違規暱稱');
   });
 
   it('should fail if the user is not exist', function() {
@@ -62,6 +75,8 @@ describe('method clearUserAbout', function() {
 
     const user = Meteor.users.findOne(userId);
     expect(user.about).to.eql({ description: '' });
+    expect(user.profile.nickname).to.be.undefined();
+    expect(dbUserArchive.findOne(userId).nickname).to.be.undefined();
 
     const log = dbLog.findOne({
       logType: '清除簡介',

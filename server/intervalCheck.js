@@ -206,21 +206,37 @@ export function doRoundWorks(lastRoundData, lastSeasonData) {
     dbTaxes.remove({});
     // 保管所有使用者的狀態
     Meteor.users.find({}).forEach((userData) => {
+      const setFields = {
+        status: 'archived',
+        name: userData.profile.name,
+        validateType: userData.profile.validateType,
+        roles: userData.profile.roles,
+        saintStones: userData.profile.stones.saint,
+        ban: userData.profile.ban,
+        about: userData.about
+      };
+      const unsetFields = {};
+      if (userData.profile.nickname) {
+        setFields.nickname = userData.profile.nickname;
+      }
+      else {
+        unsetFields.nickname = '';
+      }
+      if (userData.profile.lastNicknameChangedAt) {
+        setFields.lastNicknameChangedAt = userData.profile.lastNicknameChangedAt;
+      }
+      else {
+        unsetFields.lastNicknameChangedAt = '';
+      }
+      const modifier = { $set: setFields };
+      if (! _.isEmpty(unsetFields)) {
+        modifier.$unset = unsetFields;
+      }
       dbUserArchive.upsert(
         {
           _id: userData._id
         },
-        {
-          $set: {
-            status: 'archived',
-            name: userData.profile.name,
-            validateType: userData.profile.validateType,
-            roles: userData.profile.roles,
-            saintStones: userData.profile.stones.saint,
-            ban: userData.profile.ban,
-            about: userData.about
-          }
-        }
+        modifier
       );
     });
     // 移除所有使用者資料

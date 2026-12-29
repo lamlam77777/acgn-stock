@@ -82,6 +82,7 @@ export const config = {
   announceSalaryTime: 259200000, // 季度結束前多久開放設定薪資，單位為毫秒
   vacationModeZombieTaxPerDay: 500, // 渡假當季的殭屍稅率 (每天)
   minIntervalTimeBetweenVacations: 604800000, // 收假後再次放假所需間隔 (ms)
+  minIntervalTimeBetweenNicknameChanges: 86400000, // 修改自訂暱稱所需冷卻時間 (ms)
   taxExpireTime: 259200000, // 稅單的繳費期限 (ms)
   releaseStocksForNoDealTradeLogLookbackIntervalTime: 86400000, // 低量釋股的成交量統計區間 (ms)
   miningMachineOperationTime: 86400000, // 挖礦機的運作時間 (ms)

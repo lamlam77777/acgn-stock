@@ -65,7 +65,7 @@
           max-height: 8.4rem;
           word-wrap: break-word;
           line-height: normal;">
-      使用者「{{{styledValidateTypeMarkHtml this.profile.validateType}}}{{this.profile.name}}」帳號資訊
+      使用者「{{{styledValidateTypeMarkHtml this.profile.validateType}}}{{userDisplayName this}}」帳號資訊
     </h1>
     <hr />
     {{#if currentUser}}
@@ -93,11 +93,11 @@
           <button class="btn btn-warning btn-sm mt-1" type="button" data-ban="advertise">禁止廣告</button>
         {{/if}}
         {{#if isBanned 'editUserAbout'}}
-          <button class="btn btn-success btn-sm mt-1" type="button" data-ban="editUserAbout">解除簡介禁令</button>
+          <button class="btn btn-success btn-sm mt-1" type="button" data-ban="editUserAbout">解除個人資訊禁令</button>
         {{else}}
-          <button class="btn btn-warning btn-sm mt-1" type="button" data-ban="editUserAbout">禁止簡介</button>
+          <button class="btn btn-warning btn-sm mt-1" type="button" data-ban="editUserAbout">禁止個人資訊</button>
         {{/if}}
-        <button class="btn btn-warning btn-sm mt-1" type="button" data-action="clearUserAbout">清除個人簡介</button>
+        <button class="btn btn-warning btn-sm mt-1" type="button" data-action="clearUserAbout">清除個人資訊</button>
         <button class="btn btn-warning btn-sm mt-1" type="button" data-action="confiscateUserMoney">課以罰金</button>
         <button class="btn btn-warning btn-sm mt-1" type="button" data-action="returnUserMoney">退還罰金</button>
         {{#if isBanned 'manager'}}
@@ -121,7 +121,7 @@
           <div class="text-danger">目前被禁止廣告宣傳。</div>
         {{/if}}
         {{#if isBanned 'editUserAbout'}}
-          <div class="text-danger">目前被禁止編輯個人簡介。</div>
+          <div class="text-danger">目前被禁止編輯個人資訊。</div>
         {{/if}}
       {{/if}}
       {{#if showUnregisterEmployee}}

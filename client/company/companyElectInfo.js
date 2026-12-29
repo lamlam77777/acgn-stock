@@ -6,6 +6,7 @@ import { Template } from 'meteor/templating';
 
 import { getCurrentSeason } from '/db/dbSeason';
 import { alertDialog } from '/client/layout/alertDialog';
+import { userInfoRequestOptions } from '/client/utils/populateUserLink';
 import { getCurrentUserOwnedStockAmount, paramCompany, paramCompanyId } from './helpers';
 
 Template.companyElectInfo.onCreated(function() {
@@ -95,13 +96,10 @@ Template.companyElectInfo.events({
     const supportList = voteList[candidateIndex];
 
     $.ajax({
-      url: '/userInfo',
-      data: {
-        id: candidate
-      },
+      ...userInfoRequestOptions(candidate),
       dataType: 'json',
       success: (userData) => {
-        const userName = userData.name;
+        const userName = _.escape(userData.name);
         if (_.contains(supportList, user._id)) {
           alertDialog.alert(`你已經正在支持使用者${userName}了，無法再次進行支持！`);
         }

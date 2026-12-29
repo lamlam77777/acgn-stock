@@ -4,6 +4,8 @@ import { Accounts } from 'meteor/accounts-base';
 import expect from 'must';
 import faker from 'faker';
 
+import { dbLog } from '/db/dbLog';
+import { dbUserArchive } from '/db/dbUserArchive';
 import { editUserAbout } from '/server/methods/accounts/editUserAbout';
 import { pttUserFactory } from '/dev-utils/factories';
 
@@ -12,18 +14,25 @@ describe('method editUserAbout', function() {
 
   let userId;
   let description = '';
-  let picture = '';
+  let picture = null;
+  let nickname;
 
   beforeEach(function() {
     resetDatabase();
 
     userId = Accounts.createUser(pttUserFactory.build());
     description = faker.random.words();
-    picture = faker.image.avatar();
+    picture = null;
+    nickname = undefined;
   });
 
   const runEditUserAbout = () => {
-    return editUserAbout.bind(null, userId, { description, picture });
+    const payload = { description, picture };
+    if (nickname !== undefined) {
+      payload.nickname = nickname;
+    }
+
+    return editUserAbout.bind(null, userId, payload);
   };
 
   it('should fail if the user is not exist', function() {
@@ -35,7 +44,7 @@ describe('method editUserAbout', function() {
   it('should fail if the user is been banned edit user about', function() {
     Meteor.users.update(userId, { $addToSet: { 'profile.ban': 'editUserAbout' } });
 
-    runEditUserAbout().must.throw(Meteor.Error, `您現在被金融管理會禁止了編輯個人簡介！ [403]`);
+    runEditUserAbout().must.throw(Meteor.Error, `您現在被金融管理會禁止了編輯個人資訊！ [403]`);
   });
 
   it('should fail if picture is not valid url', function() {
@@ -46,9 +55,97 @@ describe('method editUserAbout', function() {
 
   // TODO: fix test case in the future
   it.skip(`should success update user.about`, function() {
+    picture = faker.image.avatar();
     runEditUserAbout().must.not.throw();
 
     const user = Meteor.users.findOne(userId);
     expect(user.about).to.eql({ description, picture });
+  });
+
+  describe('custom nickname', function() {
+    it('should set custom nickname, sync dbUserArchive, and record log', function() {
+      nickname = '  風王結界  ';
+      runEditUserAbout().must.not.throw();
+
+      const user = Meteor.users.findOne(userId);
+      expect(user.profile.nickname).to.equal('風王結界');
+      expect(user.profile.lastNicknameChangedAt).to.be.a(Date);
+      expect(user.about).to.eql({ description });
+
+      const archiveUser = dbUserArchive.findOne(userId);
+      expect(archiveUser.nickname).to.equal('風王結界');
+      expect(archiveUser.lastNicknameChangedAt).to.be.a(Date);
+
+      const log = dbLog.findOne({
+        logType: '修改暱稱',
+        userId: [userId]
+      });
+      expect(log).to.exist();
+      expect(log.data).to.eql({
+        oldNickname: null,
+        newNickname: '風王結界'
+      });
+    });
+
+    it('should allow duplicate nicknames across different users', function() {
+      const otherUserId = Accounts.createUser(pttUserFactory.build());
+      nickname = '同名玩家';
+      runEditUserAbout().must.not.throw();
+
+      expect(() => {
+        editUserAbout(otherUserId, { description: '', picture: null, nickname: '同名玩家' });
+      }).must.not.throw();
+
+      expect(Meteor.users.findOne(otherUserId).profile.nickname).to.equal('同名玩家');
+    });
+
+    it('should enforce 24-hour cooldown when setting a new nickname, even after clearing', function() {
+      nickname = '第一暱稱';
+      runEditUserAbout().must.not.throw();
+
+      // 冷卻期間內不可直接改為其他新暱稱
+      nickname = '第二暱稱';
+      runEditUserAbout().must.throw(Meteor.Error);
+
+      // 冷卻期間內仍允許僅修改個人簡介而不更動暱稱
+      nickname = '第一暱稱';
+      description = '只改簡介文字';
+      runEditUserAbout().must.not.throw();
+      expect(Meteor.users.findOne(userId).about.description).to.equal('只改簡介文字');
+
+      // 冷卻期間內允許清空暱稱恢復預設名稱
+      nickname = '';
+      runEditUserAbout().must.not.throw();
+      expect(Meteor.users.findOne(userId).profile.nickname).to.be.undefined();
+      expect(dbUserArchive.findOne(userId).nickname).to.be.undefined();
+
+      // 清空後在 24 小時冷卻結束前仍不可再次設定新暱稱
+      nickname = '繞過冷卻測試';
+      runEditUserAbout().must.throw(Meteor.Error);
+
+      // 超過 24 小時後可再次設定新暱稱
+      const pastDate = new Date(Date.now() - 86400000 - 1000);
+      Meteor.users.update(userId, { $set: { 'profile.lastNicknameChangedAt': pastDate } });
+      nickname = '冷卻結束新暱稱';
+      runEditUserAbout().must.not.throw();
+      expect(Meteor.users.findOne(userId).profile.nickname).to.equal('冷卻結束新暱稱');
+    });
+
+    it('should reject reserved names, overlong strings, brackets, and invisible chars', function() {
+      nickname = '金管會';
+      runEditUserAbout().must.throw(Meteor.Error, '此名稱為系統保留字，無法作為暱稱使用！ [403]');
+
+      nickname = 'あ'.repeat(21);
+      runEditUserAbout().must.throw(Meteor.Error, '暱稱不得超過 20 字！ [403]');
+
+      nickname = '<img src=x>';
+      runEditUserAbout().must.throw(Meteor.Error, '暱稱不可包含「<」、「>」、「⟨」、「⟩」等特殊符號！ [403]');
+
+      nickname = '隱形\u200B字元';
+      runEditUserAbout().must.throw(Meteor.Error, '暱稱不可包含換行、控制字元或隱藏字元！ [403]');
+
+      nickname = '\u3164';
+      runEditUserAbout().must.throw(Meteor.Error, '暱稱不可包含換行、控制字元或隱藏字元！ [403]');
+    });
   });
 });

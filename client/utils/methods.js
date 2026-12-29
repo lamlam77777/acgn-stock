@@ -8,11 +8,13 @@ import { dbProducts } from '/db/dbProducts';
 import { dbResourceLock } from '/db/dbResourceLock';
 import { dbVariables } from '/db/dbVariables';
 import { dbVoteRecord } from '/db/dbVoteRecord';
+import { getUserDisplayName } from '/common/imports/utils/nickname';
 
 import { addTask, resolveTask } from '../layout/loading';
 import { alertDialog } from '../layout/alertDialog';
 import { handleError } from './handleError';
 import { currencyFormat } from './helpers';
+import { invalidateUserInfoCache } from './populateUserLink';
 
 /*
  * 在原本的 Meteor.call 外，包裝自訂的載入狀態與錯誤處理顯示
@@ -679,17 +681,21 @@ export function banProduct(productId) {
 }
 
 export function clearUserAbout({ _id: userId, profile }) {
-  const title = `清除個人簡介 - ${profile.name}`;
+  const title = `清除個人資訊 - ${getUserDisplayName(profile)}`;
 
   askReason(title, (reason) => {
     askViolationCaseId(title, (violationCaseId) => {
-      Meteor.customCall('clearUserAbout', { userId, reason, violationCaseId });
+      Meteor.customCall('clearUserAbout', { userId, reason, violationCaseId }, (error) => {
+        if (! error) {
+          invalidateUserInfoCache(userId);
+        }
+      });
     });
   });
 }
 
 export function confiscateUserMoney({ _id: userId, profile }) {
-  const title = `課以罰金 - ${profile.name}`;
+  const title = `課以罰金 - ${getUserDisplayName(profile)}`;
 
   askReason(title, (reason) => {
     askAmount(title, (amount) => {
@@ -701,7 +707,7 @@ export function confiscateUserMoney({ _id: userId, profile }) {
 }
 
 export function returnUserMoney({ _id: userId, profile }) {
-  const title = `退還罰金 - ${profile.name}`;
+  const title = `退還罰金 - ${getUserDisplayName(profile)}`;
 
   askReason(title, (reason) => {
     askAmount(title, (amount) => {
@@ -717,13 +723,13 @@ const banActionTextMap = {
   deal: '禁止投資下單',
   chat: '禁止聊天發言',
   advertise: '禁止廣告宣傳',
-  editUserAbout: '禁止編輯個人簡介',
+  editUserAbout: '禁止編輯個人資訊',
   manager: '禁止擔任經理'
 };
 
 export function banUser({ _id: userId, profile }, banType) {
   const banActionText = banActionTextMap[banType];
-  const title = `違規處理 - ${profile.name} - ${banActionText}`;
+  const title = `違規處理 - ${getUserDisplayName(profile)} - ${banActionText}`;
   askReason(title, (reason) => {
     askViolationCaseId(title, (violationCaseId) => {
       Meteor.customCall('banUser', { userId, reason, banType, violationCaseId });
@@ -732,7 +738,7 @@ export function banUser({ _id: userId, profile }, banType) {
 }
 
 export function forceCancelUserOrders({ _id: userId, profile }) {
-  const title = `強制撤銷訂單 - ${profile.name}`;
+  const title = `強制撤銷訂單 - ${getUserDisplayName(profile)}`;
   askReason(title, (reason) => {
     askViolationCaseId(title, (violationCaseId) => {
       Meteor.customCall('forceCancelUserOrders', { userId, reason, violationCaseId });
@@ -741,7 +747,7 @@ export function forceCancelUserOrders({ _id: userId, profile }) {
 }
 
 export function confiscateAllUserStocks({ _id: userId, profile }) {
-  const title = `沒收所有股份 - ${profile.name}`;
+  const title = `沒收所有股份 - ${getUserDisplayName(profile)}`;
   askReason(title, (reason) => {
     askViolationCaseId(title, (violationCaseId) => {
       Meteor.customCall('confiscateAllUserStocks', { userId, reason, violationCaseId });

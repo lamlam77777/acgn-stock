@@ -6,31 +6,68 @@ import { Template } from 'meteor/templating';
 import { FlowRouter } from 'meteor/kadira:flow-router';
 import { ReactiveVar } from 'meteor/reactive-var';
 
+import { normalizeNickname, validateNickname } from '/common/imports/utils/nickname';
 import { inheritUtilForm } from '../utils/form';
+import { invalidateUserInfoCache } from '../utils/populateUserLink';
 import { bigPicturePreviewModal } from '../layout/bigPicturePreviewModal';
+
+const DEFAULT_NICKNAME_COOLDOWN_MS = 86400000;
 
 const description = new ReactiveVar('');
 const previewPictureType = new ReactiveVar('');
 inheritUtilForm(Template.accountAboutEditForm);
+
+function getRemainingCooldownMinutes(lastNicknameChangedAt) {
+  if (! lastNicknameChangedAt) {
+    return 0;
+  }
+  const cooldownMs = (Meteor.settings.public && Meteor.settings.public.minIntervalTimeBetweenNicknameChanges) || DEFAULT_NICKNAME_COOLDOWN_MS;
+  const elapsedMs = Date.now() - lastNicknameChangedAt.getTime();
+  if (elapsedMs >= cooldownMs) {
+    return 0;
+  }
+
+  return Math.ceil((cooldownMs - elapsedMs) / 60000);
+}
+
+function formatCooldownText(remainingMinutes) {
+  return remainingMinutes >= 60
+    ? `${Math.ceil(remainingMinutes / 60)} 小時`
+    : `${remainingMinutes} 分鐘`;
+}
 
 Template.accountAboutEditForm.onCreated(function() {
   this.validateModel = validateAboutModel;
   this.saveModel = saveAboutModel;
   description.set(Template.currentData().description);
   this.autorun(() => {
-    this.model.set(Template.currentData());
+    this.model.set({ ...Template.currentData() });
   });
 });
 
 function validateAboutModel(model) {
   const error = {};
+  const oldNickname = normalizeNickname(model.initialNickname);
+  const newNickname = normalizeNickname(model.nickname);
+
+  const nicknameError = validateNickname(model.nickname);
+  if (nicknameError) {
+    error.nickname = nicknameError;
+  }
+  else if (newNickname !== null && newNickname !== oldNickname) {
+    const remainingMinutes = getRemainingCooldownMinutes(model.lastNicknameChangedAt);
+    if (remainingMinutes > 0) {
+      error.nickname = `距離上次修改暱稱尚未滿冷卻時間，請再等待約 ${formatCooldownText(remainingMinutes)}！`;
+    }
+  }
+
   if (model.picture) {
     if (! SimpleSchema.RegEx.Url.test(model.picture)) {
       error.picture = '連結格式錯誤！';
     }
   }
 
-  if (model.description.length > 3000) {
+  if (model.description && model.description.length > 300) {
     error.description = '介紹文字過多！';
   }
 
@@ -42,10 +79,12 @@ function validateAboutModel(model) {
 function saveAboutModel(model) {
   const submitData = {
     picture: null,
-    ..._.pick(model, 'picture', 'description')
+    ..._.pick(model, 'picture', 'description'),
+    nickname: normalizeNickname(model.nickname)
   };
   Meteor.customCall('editUserAbout', submitData, (error) => {
     if (! error) {
+      invalidateUserInfoCache(model._id);
       const path = FlowRouter.path('accountInfo', { userId: model._id });
       FlowRouter.go(path);
     }
@@ -53,7 +92,7 @@ function saveAboutModel(model) {
 }
 
 Template.accountAboutEditForm.events({
-  'click [data-preview]'(event) {
+  'click [data-preview]'(event, templateInstance) {
     const type = $(event.currentTarget).attr('data-preview');
     if (type === previewPictureType.get()) {
       previewPictureType.set('');
@@ -63,7 +102,7 @@ Template.accountAboutEditForm.events({
 
       if (type === 'picture') {
         bigPicturePreviewModal.show({
-          'src': this.picture,
+          'src': templateInstance.model.get().picture,
           'switch': previewPictureType
         });
       }
@@ -80,5 +119,13 @@ Template.accountAboutEditForm.helpers({
   },
   getAccountHref(userId) {
     return FlowRouter.path('accountInfo', { userId });
+  },
+  nicknameCooldownHint() {
+    const remainingMinutes = getRemainingCooldownMinutes(this.lastNicknameChangedAt);
+    if (remainingMinutes <= 0) {
+      return '';
+    }
+
+    return `目前處於暱稱修改冷卻期，約再等待 ${formatCooldownText(remainingMinutes)} 後可設定新暱稱（仍可隨時清空恢復預設名稱）。`;
   }
 });

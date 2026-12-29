@@ -2,6 +2,7 @@ import { Meteor } from 'meteor/meteor';
 import { check, Match } from 'meteor/check';
 
 import { dbViolationCases } from '/db/dbViolationCases';
+import { dbUserArchive } from '/db/dbUserArchive';
 import { dbLog } from '/db/dbLog';
 import { debug } from '/server/imports/utils/debug';
 import { limitMethod } from '/server/imports/utils/rateLimit';
@@ -31,9 +32,25 @@ export function clearUserAbout(currentUser, { userId, reason, violationCaseId })
   }
 
   Meteor.users.update(userId, {
-    $set: { about: {
-      description: ''
-    } }
+    $set: {
+      about: {
+        description: ''
+      }
+    },
+    $unset: {
+      'profile.nickname': ''
+    }
+  });
+
+  dbUserArchive.update(userId, {
+    $set: {
+      about: {
+        description: ''
+      }
+    },
+    $unset: {
+      nickname: ''
+    }
   });
 
   dbLog.insert({

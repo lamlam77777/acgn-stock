@@ -12,6 +12,7 @@ import { dbEmployees } from '/db/dbEmployees';
 import { dbVariables } from '/db/dbVariables';
 import { stoneDisplayName } from '/db/dbCompanyStones';
 import { hasRole, hasAnyRoles, hasAllRoles } from '/db/users';
+import { getUserDisplayName } from '/common/imports/utils/nickname';
 import { formatDateTimeText, formatShortDateTimeText, formatShortDurationTimeText, formatLongDurationTimeText } from '/common/imports/utils/formatTimeUtils';
 
 import '../layout/highcharts-themes';
@@ -338,3 +339,12 @@ function isRestrictedRating(rating) {
   return rating === '18禁';
 }
 Template.registerHelper('isRestrictedRating', isRestrictedRating);
+
+export function userDisplayName(userOrProfile) {
+  if (! userOrProfile) {
+    return '';
+  }
+
+  return getUserDisplayName(userOrProfile.profile || userOrProfile);
+}
+Template.registerHelper('userDisplayName', userDisplayName);

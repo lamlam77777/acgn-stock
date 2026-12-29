@@ -37,6 +37,12 @@ Accounts.onCreateUser((options, user) => {
   if (existingArchiveUser) {
     user._id = existingArchiveUser._id;
     user.profile.name = existingArchiveUser.name;
+    if (existingArchiveUser.nickname) {
+      user.profile.nickname = existingArchiveUser.nickname;
+    }
+    if (existingArchiveUser.lastNicknameChangedAt) {
+      user.profile.lastNicknameChangedAt = existingArchiveUser.lastNicknameChangedAt;
+    }
     user.profile.roles = existingArchiveUser.roles;
     user.profile.stones.saint = existingArchiveUser.saintStones;
     user.profile.ban = existingArchiveUser.ban;
@@ -47,7 +53,7 @@ Accounts.onCreateUser((options, user) => {
     if (user.profile.validateType === 'Google') {
       throw new Meteor.Error(403, '暫時停止以Google帳號進行註冊！');
     }
-    dbUserArchive.insert({
+    const archiveDoc = {
       _id: user._id,
       status: 'registered',
       name: user.profile.name,
@@ -56,7 +62,14 @@ Accounts.onCreateUser((options, user) => {
       saintStones: user.profile.stones.saint,
       ban: user.profile.ban,
       about: user.about
-    });
+    };
+    if (user.profile.nickname) {
+      archiveDoc.nickname = user.profile.nickname;
+    }
+    if (user.profile.lastNicknameChangedAt) {
+      archiveDoc.lastNicknameChangedAt = user.profile.lastNicknameChangedAt;
+    }
+    dbUserArchive.insert(archiveDoc);
   }
 
   dbLog.insert({

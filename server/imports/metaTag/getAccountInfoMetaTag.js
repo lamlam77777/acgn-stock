@@ -21,7 +21,8 @@ function createAccountInfoMetaTag(userData) {
   metaTag += createMetaProperty('og:image', image);
   metaTag += createMetaProperty('og:image:url', image);
 
-  metaTag += createMetaProperty('og:title', `玩家 「${maskUserName(userData.profile.name, userData.profile.validateType)}」`);
+  const displayName = userData.profile.nickname || maskUserName(userData.profile.name, userData.profile.validateType);
+  metaTag += createMetaProperty('og:title', `玩家 「${displayName}」`);
   metaTag += createMetaProperty('og:description', createAccountInfoDescription(userData));
 
   return metaTag;
@@ -85,7 +86,7 @@ function createBansText(bans) {
 function getUserData(userId) {
   return Meteor.users.findOne({ _id: userId },
     {
-      fileds: {
+      fields: {
         'services.google.email': 1,
         username: 1,
         profile: 1

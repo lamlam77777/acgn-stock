@@ -17,6 +17,13 @@ export const logTypeList = [
   '登入紀錄',
 
   /**
+   * 【修改暱稱】userId0將自訂暱稱設定為「data.newNickname」！
+   * 【修改暱稱】userId0將自訂暱稱由「data.oldNickname」改為「data.newNickname」！
+   * 【修改暱稱】userId0清除了自訂暱稱（原為「data.oldNickname」）！
+   */
+  '修改暱稱',
+
+  /**
    * 【購買得石】userId0花費$data.cost購買了data.amount個data.stoneType！
    */
   '購買得石',
@@ -543,6 +550,7 @@ export const logTypeGroupMap = {
     displayName: '其他雜項',
     logTypes: [
       '驗證通過',
+      '修改暱稱',
       '發薪紀錄',
       '營運送禮',
       '公司復活'

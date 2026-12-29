@@ -1,11 +1,11 @@
 <template name="nav">
   <nav id="nav" class="navbar navbar-toggleable-md navbar-light bg-faded">
     {{#if currentUser}}
-      <span class="navbar-brand dropdown" title="當前登入使用者：{{currentUser.profile.name}}">
+      <span class="navbar-brand dropdown" title="當前登入使用者：{{userDisplayName currentUser}}">
         <a class="dropdown-toggle d-inline-block text-truncate mw-100" href="#">
           <i class="fa fa-user-o" aria-hidden="true"></i>
           {{{styledValidateTypeMarkHtml currentUser.profile.validateType}}}
-          {{currentUser.profile.name}}
+          {{userDisplayName currentUser}}
         </a>
         <div class="dropdown-menu px-3 text-right">
           <a class="d-block" href="{{getHref 'accountInfo' accountInfoParams}}" title="帳號資訊">
