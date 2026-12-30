@@ -13,7 +13,6 @@ import { bigPicturePreviewModal } from '../layout/bigPicturePreviewModal';
 
 const DEFAULT_NICKNAME_COOLDOWN_MS = 86400000;
 
-const description = new ReactiveVar('');
 const previewPictureType = new ReactiveVar('');
 inheritUtilForm(Template.accountAboutEditForm);
 
@@ -37,12 +36,30 @@ function formatCooldownText(remainingMinutes) {
 }
 
 Template.accountAboutEditForm.onCreated(function() {
-  this.validateModel = validateAboutModel;
-  this.saveModel = saveAboutModel;
-  description.set(Template.currentData().description);
-  this.autorun(() => {
-    this.model.set({ ...Template.currentData() });
-  });
+  const syncInputsToModel = () => {
+    const nextModel = { ...this.model.get() };
+    this.$('[name]').each((index, elem) => {
+      const $elem = $(elem);
+      const fieldName = $elem.attr('name');
+      if (fieldName) {
+        nextModel[fieldName] = $elem.val();
+      }
+    });
+    this.model.set(nextModel);
+
+    return nextModel;
+  };
+
+  this.validateModel = () => {
+    return validateAboutModel(syncInputsToModel());
+  };
+  this.saveModel = () => {
+    saveAboutModel(this.model.get());
+  };
+});
+
+Template.accountAboutEditForm.onRendered(function() {
+  this.model.set({ ...(this.data || {}) });
 });
 
 function validateAboutModel(model) {
@@ -108,8 +125,9 @@ Template.accountAboutEditForm.events({
       }
     }
   },
-  'keyup [name="description"]'(event) {
-    description.set($(event.currentTarget).val());
+  reset(event, templateInstance) {
+    event.preventDefault();
+    templateInstance.model.set({ ...(templateInstance.data || {}) });
   }
 });
 

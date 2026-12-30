@@ -11,11 +11,13 @@ Template.editAccount.onCreated(function() {
   this.selectedView = new ReactiveVar();
 
   this.getUser = () => {
-    if (! this.subscriptionsReady()) {
-      return;
+    if (! isCurrentUser() || ! this.subscriptionsReady()) {
+      return null;
     }
 
-    return paramUser();
+    const user = paramUser();
+
+    return (user && user.about) ? user : null;
   };
 
   this.autorunWithIdleSupport(() => {

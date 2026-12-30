@@ -40,8 +40,14 @@ Accounts.onCreateUser((options, user) => {
     if (existingArchiveUser.nickname) {
       user.profile.nickname = existingArchiveUser.nickname;
     }
+    else {
+      delete user.profile.nickname;
+    }
     if (existingArchiveUser.lastNicknameChangedAt) {
       user.profile.lastNicknameChangedAt = existingArchiveUser.lastNicknameChangedAt;
+    }
+    else {
+      delete user.profile.lastNicknameChangedAt;
     }
     user.profile.roles = existingArchiveUser.roles;
     user.profile.stones.saint = existingArchiveUser.saintStones;

@@ -16,6 +16,7 @@ test('nickname normalization and validation test', function(t) {
 
   t.equal(validateNickname(''), null, 'empty string is valid for clearing nickname');
   t.equal(validateNickname('正常暱稱_123'), null, 'normal nickname within 20 chars is valid');
+  t.equal(validateNickname('桐人🐱'), null, 'valid surrogate-pair emoji is allowed');
   t.equal(validateNickname('あ'.repeat(NICKNAME_MAX_LENGTH)), null, '20-char nickname is valid');
   t.ok(validateNickname('あ'.repeat(NICKNAME_MAX_LENGTH + 1)), '21-char nickname is rejected');
 
@@ -29,6 +30,8 @@ test('nickname normalization and validation test', function(t) {
   t.ok(validateNickname('zero\u200Bwidth'), 'zero-width character is rejected');
   t.ok(validateNickname('\u3164'), 'Hangul filler blank character is rejected');
   t.ok(validateNickname('\u2800'), 'Braille blank character is rejected');
+  t.ok(validateNickname('bad\uD800'), 'lone high surrogate is rejected');
+  t.ok(validateNickname('bad\uDC00'), 'lone low surrogate is rejected');
 
   t.equal(validateAndNormalizeNicknameOrThrow('  桐人  '), '桐人', 'returns trimmed valid nickname');
   t.throws(function() {

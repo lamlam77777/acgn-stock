@@ -8,6 +8,18 @@ import { canViewPrivateDataOf } from '/db/users';
 import { debug } from '/server/imports/utils/debug';
 import { getViewerByLoginToken, maskUserName } from '/server/imports/utils/privacy';
 
+function isEtagMatched(ifNoneMatchHeader, etag) {
+  if (! ifNoneMatchHeader || typeof ifNoneMatchHeader !== 'string') {
+    return false;
+  }
+
+  return ifNoneMatchHeader.split(',').some((token) => {
+    const normalized = token.trim().replace(/^W\//, '');
+
+    return normalized === '*' || normalized === etag;
+  });
+}
+
 // 以Ajax方式發布使用者顯示資訊
 // 若使用者已設定自訂暱稱，優先回傳自訂暱稱；否則一般請求回傳經雜湊處理的帳號名稱。
 // 帶有 raw=1 與 X-Login-Token 的請求，若請求者為本人或具有特定身份組，未設暱稱時回傳原始帳號名稱且不允許公開快取。
@@ -31,6 +43,8 @@ WebApp.connectHandlers.use('/userInfo', (req, res) => {
 
     return;
   }
+
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
 
   let canViewRaw = false;
   if (raw) {
@@ -58,7 +72,10 @@ WebApp.connectHandlers.use('/userInfo', (req, res) => {
     if (userData.status === 'registered') {
       res.setHeader('Cache-Control', 'public, max-age=60');
     }
-    if (req.headers['if-none-match'] === etag) {
+    else {
+      res.setHeader('Cache-Control', 'no-cache');
+    }
+    if (isEtagMatched(req.headers['if-none-match'], etag)) {
       res.statusCode = 304;
       res.end();
 

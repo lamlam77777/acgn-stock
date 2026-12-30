@@ -3,6 +3,7 @@ import { _ } from 'meteor/underscore';
 import { Meteor } from 'meteor/meteor';
 import { Accounts } from 'meteor/accounts-base';
 import { ReactiveVar } from 'meteor/reactive-var';
+import { ReactiveDict } from 'meteor/reactive-dict';
 import { FlowRouter } from 'meteor/kadira:flow-router';
 
 import { canViewPrivateDataOf } from '/db/users';
@@ -16,18 +17,21 @@ const specialUserDisplayNameMap = {
 
 const USER_INFO_MEMORY_CACHE_TTL_MS = 30000;
 const userInfoCache = new Map();
-const userInfoCacheVersion = new ReactiveVar(0);
+const globalUserInfoCacheVersion = new ReactiveVar(0);
+const perUserCacheVersionDict = new ReactiveDict();
 
 export function invalidateUserInfoCache(userId) {
   if (! userId) {
     userInfoCache.clear();
-  }
-  else {
-    userInfoCache.delete(`${userId}:0`);
-    userInfoCache.delete(`${userId}:1`);
+    globalUserInfoCacheVersion.set(globalUserInfoCacheVersion.get() + 1);
+
+    return;
   }
 
-  userInfoCacheVersion.set(userInfoCacheVersion.get() + 1);
+  userInfoCache.delete(`${userId}:0`);
+  userInfoCache.delete(`${userId}:1`);
+  const currentVersion = perUserCacheVersionDict.get(userId) || 0;
+  perUserCacheVersionDict.set(userId, currentVersion + 1);
 }
 
 // 產生 /userInfo 的 ajax 參數；本人或具有特定身份組者會帶上登入憑證以取得原始名稱
@@ -79,7 +83,9 @@ function fetchUserInfo(userId) {
 }
 
 export async function populateUserLink($container, userId) {
-  userInfoCacheVersion.get();
+  const targetMarker = userId || '';
+  $container.data('userLinkTargetId', targetMarker);
+  globalUserInfoCacheVersion.get();
 
   if (! userId) {
     $container.text('（無資料）');
@@ -94,8 +100,14 @@ export async function populateUserLink($container, userId) {
     return;
   }
 
+  perUserCacheVersionDict.get(userId);
+
   try {
     const { name: userName, status, validateType } = await fetchUserInfo(userId);
+    if ($container.data('userLinkTargetId') !== targetMarker) {
+      return;
+    }
+
     const userText = `${styledValidateTypeMarkHtml(validateType)}${_.escape(userName)}`.trim() || '???';
     const path = FlowRouter.path('accountInfo', { userId });
 
@@ -107,6 +119,10 @@ export async function populateUserLink($container, userId) {
     }
   }
   catch (err) {
+    if ($container.data('userLinkTargetId') !== targetMarker) {
+      return;
+    }
+
     $container.text('???');
   }
 }
