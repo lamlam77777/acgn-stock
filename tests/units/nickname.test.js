@@ -17,12 +17,20 @@ test('nickname normalization and validation test', function(t) {
   t.equal(validateNickname(''), null, 'empty string is valid for clearing nickname');
   t.equal(validateNickname('正常暱稱_123'), null, 'normal nickname within 20 chars is valid');
   t.equal(validateNickname('桐人🐱'), null, 'valid surrogate-pair emoji is allowed');
+  t.equal(validateNickname('桐人 亞絲娜'), null, 'normal space between non-reserved words is allowed');
   t.equal(validateNickname('あ'.repeat(NICKNAME_MAX_LENGTH)), null, '20-char nickname is valid');
   t.ok(validateNickname('あ'.repeat(NICKNAME_MAX_LENGTH + 1)), '21-char nickname is rejected');
 
   t.ok(validateNickname('金管會'), 'reserved system name 金管會 is rejected');
   t.ok(validateNickname('系統'), 'reserved system name 系統 is rejected');
   t.ok(validateNickname('!FSC'), 'case-insensitive !FSC is rejected');
+  t.ok(validateNickname('金管\u00AD會'), 'U+00AD soft hyphen reserved-word bypass attempt is rejected');
+  t.ok(validateNickname('金管\uFE00會'), 'U+FE00 variation selector reserved-word bypass attempt is rejected');
+  t.ok(validateNickname('金管\u180B會'), 'U+180B Mongolian variation selector bypass attempt is rejected');
+  t.ok(validateNickname('金管\uDB40\uDC20會'), 'supplementary-plane U+E0020 tag character bypass attempt is rejected');
+  t.ok(validateNickname('金管\uDB40\uDD00會'), 'supplementary-plane U+E0100 variation selector bypass attempt is rejected');
+  t.ok(validateNickname('金 管 會'), 'space-separated reserved name 金 管 會 is rejected');
+  t.ok(validateNickname('金\u3000管\u3000會'), 'ideographic-space-separated reserved name is rejected');
 
   t.ok(validateNickname('<script>'), 'angle brackets are rejected');
   t.ok(validateNickname('⟨PTT⟩test'), 'validateType brackets are rejected');

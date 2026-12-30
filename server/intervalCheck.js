@@ -12,6 +12,7 @@ import { deliverProductVotingRewards } from '/server/functions/product/voteTicke
 import { hireEmployees } from '/server/functions/employee/hireEmployees';
 import { autoRegisterEmployees } from '/server/functions/employee/autoRegisterEmployees';
 import { updateFoundationVariables } from '/server/functions/foundation/updateFoundationVariables';
+import { archiveAndRemoveUsersForNewRound } from '/server/functions/round/archiveAndRemoveUsersForNewRound';
 import { dbAdvertising } from '/db/dbAdvertising';
 import { dbArena, getCurrentArena } from '/db/dbArena';
 import { dbArenaFighters } from '/db/dbArenaFighters';
@@ -31,7 +32,6 @@ import { dbRound, getCurrentRound } from '/db/dbRound';
 import { dbSeason, getCurrentSeason } from '/db/dbSeason';
 import { dbVips } from '/db/dbVips';
 import { dbTaxes } from '/db/dbTaxes';
-import { dbUserArchive } from '/db/dbUserArchive';
 import { dbUserOwnedProducts } from '/db/dbUserOwnedProducts';
 import { dbVariables } from '/db/dbVariables';
 import { dbValidatingUsers } from '/db/dbValidatingUsers';
@@ -204,49 +204,8 @@ export function doRoundWorks(lastRoundData, lastSeasonData) {
     dbVips.remove({});
     // 移除所有稅金料
     dbTaxes.remove({});
-    // 保管所有使用者的狀態
-    Meteor.users.find({}).forEach((userData) => {
-      const setFields = {
-        status: 'archived',
-        name: userData.profile.name,
-        validateType: userData.profile.validateType,
-        roles: userData.profile.roles,
-        saintStones: userData.profile.stones.saint,
-        ban: userData.profile.ban,
-        about: userData.about
-      };
-      const unsetFields = {};
-      if (userData.profile.nickname) {
-        setFields.nickname = userData.profile.nickname;
-      }
-      else {
-        unsetFields.nickname = '';
-      }
-      if (userData.profile.lastNicknameChangedAt) {
-        setFields.lastNicknameChangedAt = userData.profile.lastNicknameChangedAt;
-      }
-      else {
-        unsetFields.lastNicknameChangedAt = '';
-      }
-      if (typeof userData.profile.syncVersion === 'number') {
-        setFields.syncVersion = userData.profile.syncVersion;
-      }
-      else {
-        unsetFields.syncVersion = '';
-      }
-      const modifier = { $set: setFields };
-      if (! _.isEmpty(unsetFields)) {
-        modifier.$unset = unsetFields;
-      }
-      dbUserArchive.upsert(
-        {
-          _id: userData._id
-        },
-        modifier
-      );
-    });
-    // 移除所有使用者資料
-    Meteor.users.remove({});
+    // 保管所有使用者的狀態並於確認封存版本不落後後移除主檔資料
+    archiveAndRemoveUsersForNewRound();
     // 移除所有推薦票投票紀錄
     dbVoteRecord.remove({});
     // 清除所有賽季資訊

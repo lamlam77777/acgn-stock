@@ -129,6 +129,7 @@ test('populateUserLink stale async response protection and HTTP cache-busting te
   };
 
   const {
+    createUserInfoCacheController,
     populateUserLink,
     invalidateUserInfoCache,
     userInfoRequestOptions
@@ -148,14 +149,14 @@ test('populateUserLink stale async response protection and HTTP cache-busting te
   t.equal(pendingAjaxCalls.length, 1, 'first AJAX request dispatched');
   const slowRequest = pendingAjaxCalls[0];
 
-  // 3. 暱稱更新後觸發快取失效，_t 應遞增為穩定版本號（使新版本網址仍能使用 60 秒瀏覽器快取，且不影響其他使用者）
+  // 3. 暱稱更新後觸發快取失效，_t 應包含頁面唯一 nonce 與遞增版本號（使同一分頁內可重用 60 秒瀏覽器快取，且不影響其他使用者）
   invalidateUserInfoCache('user1');
   const bustedOptions = userInfoRequestOptions('user1');
-  t.equal(bustedOptions.data._t, '0_1', 'HTTP data version _t is set deterministically after invalidation');
+  t.ok(/^.+_0_1$/.test(bustedOptions.data._t), 'HTTP data version _t includes page session nonce and monotonic counter');
   t.equal(
     userInfoRequestOptions('user1').data._t,
-    '0_1',
-    'subsequent requests reuse the same versioned _t URL so 60s public HTTP cache remains effective'
+    bustedOptions.data._t,
+    'subsequent requests in the same tab reuse the same versioned _t URL so 60s public HTTP cache remains effective'
   );
   t.deepEqual(
     userInfoRequestOptions('untouchedUser').data,
@@ -163,10 +164,25 @@ test('populateUserLink stale async response protection and HTTP cache-busting te
     'other users continue using unbusted v=3 query'
   );
 
+  // 3b. 模擬兩個獨立分頁（或重新載入頁面）各自從初始狀態 0 遞增至 1，其產生的快取版本參數 _t 絕不可碰撞
+  const tabA = createUserInfoCacheController();
+  const tabB = createUserInfoCacheController();
+  t.deepEqual(tabA.userInfoRequestOptions('sharedUser').data, { id: 'sharedUser', v: 3 }, 'tab A starts unbusted');
+  t.deepEqual(tabB.userInfoRequestOptions('sharedUser').data, { id: 'sharedUser', v: 3 }, 'tab B starts unbusted');
+
+  tabA.invalidateUserInfoCache('sharedUser');
+  tabB.invalidateUserInfoCache('sharedUser');
+  const tabAToken = tabA.userInfoRequestOptions('sharedUser').data._t;
+  const tabBToken = tabB.userInfoRequestOptions('sharedUser').data._t;
+  t.ok(tabAToken && tabBToken, 'both independent tabs generate _t version tokens after invalidation');
+  t.notEqual(tabAToken, tabBToken, 'independent tabs incrementing from 0 to 1 never collide on cached /userInfo URL');
+  t.equal(tabA.userInfoRequestOptions('sharedUser').data._t, tabAToken, 'tab A token stays stable within tab A');
+  t.equal(tabB.userInfoRequestOptions('sharedUser').data._t, tabBToken, 'tab B token stays stable within tab B');
+
   const secondPromise = populateUserLink($container, 'user1');
   t.equal(pendingAjaxCalls.length, 2, 'second AJAX request dispatched bypassing stale memory and HTTP cache');
   const fastRequest = pendingAjaxCalls[1];
-  t.equal(fastRequest.data._t, '0_1', 'dispatched AJAX carries deterministic versioned _t parameter');
+  t.equal(fastRequest.data._t, bustedOptions.data._t, 'dispatched AJAX carries deterministic session-scoped _t parameter');
 
   // 4. 第二個新請求先返回，寫入「新暱稱」
   fastRequest.success({
