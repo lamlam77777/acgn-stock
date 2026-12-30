@@ -4,11 +4,14 @@ import { resetDatabase } from 'meteor/xolvio:cleaner';
 import { Accounts } from 'meteor/accounts-base';
 import expect from 'must';
 import faker from 'faker';
+import sinon from 'sinon';
 
 import { dbLog } from '/db/dbLog';
 import { dbUserArchive } from '/db/dbUserArchive';
 import { editUserAbout } from '/server/methods/accounts/editUserAbout';
 import { pttUserFactory } from '/dev-utils/factories';
+
+import '/server/startup/accountsOnCreateUserHook';
 
 describe('method editUserAbout', function() {
   this.timeout(10000);
@@ -234,6 +237,112 @@ describe('method editUserAbout', function() {
           });
         }
       }));
+    });
+
+    it('should reject delayed stale archive writes when archive sync interleaves out of order', function() {
+      const originalArchiveUpdate = dbUserArchive.update.bind(dbUserArchive);
+      let didInterceptStaleWrite = false;
+
+      sinon.stub(dbUserArchive, 'update').callsFake((...args) => {
+        if (! didInterceptStaleWrite) {
+          didInterceptStaleWrite = true;
+          // 請求 A 已將主檔寫入 syncVersion=1（「暱稱A」），但在其寫入封存庫前暫停；
+          // 此時請求 B 搶先完成主檔與封存庫更新（syncVersion=2，清除暱稱並更新簡介）
+          editUserAbout(userId, {
+            description: '較新請求B簡介',
+            picture: null,
+            nickname: ''
+          });
+        }
+
+        // 隨後請求 A 恢復執行，嘗試將過期的 syncVersion=1 快照寫入封存庫
+        return originalArchiveUpdate(...args);
+      });
+
+      try {
+        editUserAbout(userId, {
+          description: '較舊請求A簡介',
+          picture: null,
+          nickname: '暱稱A'
+        });
+      }
+      finally {
+        dbUserArchive.update.restore();
+      }
+
+      const finalUser = Meteor.users.findOne(userId);
+      const finalArchive = dbUserArchive.findOne(userId);
+      expect(finalUser.profile.syncVersion).to.equal(2);
+      expect(finalArchive.syncVersion).to.equal(2);
+      expect(finalUser.profile.nickname).to.be.undefined();
+      expect(finalArchive.nickname).to.be.undefined();
+      expect(finalUser.about.description).to.equal('較新請求B簡介');
+      expect(finalArchive.about.description).to.equal('較新請求B簡介');
+    });
+
+    it('should retry CAS and log exact replaced oldNickname when another request clears nickname before update', function() {
+      const expiredCooldownDate = new Date(Date.now() - 86400000 - 5000);
+      Meteor.users.update(userId, {
+        $set: {
+          'profile.nickname': '初始暱稱',
+          'profile.lastNicknameChangedAt': expiredCooldownDate
+        }
+      });
+      dbUserArchive.update(userId, {
+        $set: {
+          nickname: '初始暱稱',
+          lastNicknameChangedAt: expiredCooldownDate
+        }
+      });
+
+      const originalUsersUpdate = Meteor.users.update.bind(Meteor.users);
+      let didInterceptFirstCas = false;
+
+      sinon.stub(Meteor.users, 'update').callsFake((...args) => {
+        if (! didInterceptFirstCas) {
+          didInterceptFirstCas = true;
+          // 在設定「最終新暱稱」讀取到「初始暱稱」之後、執行主檔條件更新之前，另一請求搶先清除暱稱
+          editUserAbout(userId, {
+            description: '搶先清空簡介',
+            picture: null,
+            nickname: ''
+          });
+        }
+
+        return originalUsersUpdate(...args);
+      });
+
+      try {
+        editUserAbout(userId, {
+          description: '最終簡介',
+          picture: null,
+          nickname: '最終新暱稱'
+        });
+      }
+      finally {
+        Meteor.users.update.restore();
+      }
+
+      const finalUser = Meteor.users.findOne(userId);
+      const finalArchive = dbUserArchive.findOne(userId);
+      expect(finalUser.profile.nickname).to.equal('最終新暱稱');
+      expect(finalArchive.nickname).to.equal('最終新暱稱');
+      expect(finalUser.profile.syncVersion).to.equal(2);
+      expect(finalArchive.syncVersion).to.equal(2);
+
+      const logs = dbLog.find({
+        logType: '修改暱稱',
+        userId: [userId]
+      }).fetch();
+      expect(logs).to.have.length(2);
+      expect(logs[0].data).to.eql({
+        oldNickname: '初始暱稱',
+        newNickname: null
+      });
+      expect(logs[1].data).to.eql({
+        oldNickname: null,
+        newNickname: '最終新暱稱'
+      });
     });
   });
 });

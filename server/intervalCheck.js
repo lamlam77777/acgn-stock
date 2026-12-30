@@ -228,6 +228,12 @@ export function doRoundWorks(lastRoundData, lastSeasonData) {
       else {
         unsetFields.lastNicknameChangedAt = '';
       }
+      if (typeof userData.profile.syncVersion === 'number') {
+        setFields.syncVersion = userData.profile.syncVersion;
+      }
+      else {
+        unsetFields.syncVersion = '';
+      }
       const modifier = { $set: setFields };
       if (! _.isEmpty(unsetFields)) {
         modifier.$unset = unsetFields;

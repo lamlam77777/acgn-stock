@@ -1,18 +1,23 @@
 import { Meteor } from 'meteor/meteor';
 import { Accounts } from 'meteor/accounts-base';
-import { _ } from 'meteor/underscore';
 
 import { dbLog } from '/db/dbLog';
 import { dbUserArchive } from '/db/dbUserArchive';
+import { validateNickname, normalizeNickname } from '/common/imports/utils/nickname';
 import { debug } from '/server/imports/utils/debug';
+
+import '/common/accountsConfig';
 
 Accounts.onCreateUser((options, user) => {
   debug.log('onCreateUser', options);
 
   const { newUserInitialMoney, newUserBirthStones } = Meteor.settings.public;
+  const rawProfile = (options && typeof options.profile === 'object' && options.profile) ? options.profile : {};
 
-  // TODO: 使用 SimpleSchema 的 clean 自動取得預設值
-  user.profile = _.defaults({}, options.profile, {
+  // 嚴格由伺服器初始化所有權限、資產與狀態欄位，絕不信任 options.profile 傳入的 roles、ban、nickname、money 等欄位
+  user.profile = {
+    validateType: rawProfile.validateType,
+    name: rawProfile.name,
     money: newUserInitialMoney,
     lastSeasonTotalWealth: 0,
     voteTickets: 0,
@@ -21,7 +26,8 @@ Accounts.onCreateUser((options, user) => {
     ban: [],
     noLoginDayCount: 0,
     roles: []
-  });
+  };
+  user.about = { description: '' };
 
   if (user.services && user.services.google) {
     const email = user.services.google.email;
@@ -37,45 +43,50 @@ Accounts.onCreateUser((options, user) => {
   if (existingArchiveUser) {
     user._id = existingArchiveUser._id;
     user.profile.name = existingArchiveUser.name;
-    if (existingArchiveUser.nickname) {
-      user.profile.nickname = existingArchiveUser.nickname;
+
+    const archiveUpdateModifier = {
+      $set: { status: 'registered' }
+    };
+    const archivedNickname = normalizeNickname(existingArchiveUser.nickname);
+    if (archivedNickname && validateNickname(archivedNickname) === null) {
+      user.profile.nickname = archivedNickname;
+      if (archivedNickname !== existingArchiveUser.nickname) {
+        archiveUpdateModifier.$set.nickname = archivedNickname;
+      }
     }
-    else {
-      delete user.profile.nickname;
+    else if (existingArchiveUser.nickname !== undefined) {
+      archiveUpdateModifier.$unset = { nickname: '' };
     }
-    if (existingArchiveUser.lastNicknameChangedAt) {
+
+    if (existingArchiveUser.lastNicknameChangedAt instanceof Date) {
       user.profile.lastNicknameChangedAt = existingArchiveUser.lastNicknameChangedAt;
     }
-    else {
-      delete user.profile.lastNicknameChangedAt;
+
+    if (typeof existingArchiveUser.syncVersion === 'number') {
+      user.profile.syncVersion = existingArchiveUser.syncVersion;
     }
-    user.profile.roles = existingArchiveUser.roles;
-    user.profile.stones.saint = existingArchiveUser.saintStones;
-    user.profile.ban = existingArchiveUser.ban;
-    user.about = existingArchiveUser.about;
-    dbUserArchive.update(existingArchiveUser._id, { $set: { status: 'registered' } });
+
+    user.profile.roles = Array.isArray(existingArchiveUser.roles) ? existingArchiveUser.roles : [];
+    user.profile.stones.saint = existingArchiveUser.saintStones || 0;
+    user.profile.ban = Array.isArray(existingArchiveUser.ban) ? existingArchiveUser.ban : [];
+    user.about = existingArchiveUser.about || { description: '' };
+    dbUserArchive.update(existingArchiveUser._id, archiveUpdateModifier);
   }
   else {
     if (user.profile.validateType === 'Google') {
       throw new Meteor.Error(403, '暫時停止以Google帳號進行註冊！');
     }
-    const archiveDoc = {
+
+    dbUserArchive.insert({
       _id: user._id,
       status: 'registered',
       name: user.profile.name,
       validateType: user.profile.validateType,
-      roles: user.profile.roles,
-      saintStones: user.profile.stones.saint,
-      ban: user.profile.ban,
+      roles: [],
+      saintStones: 0,
+      ban: [],
       about: user.about
-    };
-    if (user.profile.nickname) {
-      archiveDoc.nickname = user.profile.nickname;
-    }
-    if (user.profile.lastNicknameChangedAt) {
-      archiveDoc.lastNicknameChangedAt = user.profile.lastNicknameChangedAt;
-    }
-    dbUserArchive.insert(archiveDoc);
+    });
   }
 
   dbLog.insert({

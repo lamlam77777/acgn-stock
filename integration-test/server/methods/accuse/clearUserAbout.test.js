@@ -10,6 +10,8 @@ import { dbLog } from '/db/dbLog';
 import { dbUserArchive } from '/db/dbUserArchive';
 import { dbViolationCases } from '/db/dbViolationCases';
 
+import '/server/startup/accountsOnCreateUserHook';
+
 describe('method clearUserAbout', function() {
   this.timeout(10000);
 

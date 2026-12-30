@@ -2,10 +2,13 @@ import { Accounts } from 'meteor/accounts-base';
 import { resetDatabase } from 'meteor/xolvio:cleaner';
 import expect from 'must';
 
+import { dbUserArchive } from '/db/dbUserArchive';
 import { editUserAbout } from '/server/methods/accounts/editUserAbout';
 import { clearUserAbout } from '/server/methods/accuse/clearUserAbout';
 import { handleUserInfoRequest } from '/server/http/userInfo';
 import { pttUserFactory } from '/dev-utils/factories';
+
+import '/server/startup/accountsOnCreateUserHook';
 
 function invokeUserInfo(requestUrl, headers = {}) {
   const responseHeaders = {};
@@ -54,7 +57,7 @@ describe('HTTP /userInfo cache invalidation on nickname updates', function() {
     userId = Accounts.createUser(builtUser);
   });
 
-  it('should invalidate ETag and serve updated nickname on cache-busted or conditional requests', function() {
+  it('should invalidate ETag and serve updated nickname while preserving 60s public cache on versioned _t URLs', function() {
     // 1. 初始請求應回傳預設帳號名稱與 ETag
     const initialRes = invokeUserInfo(`/userInfo?id=${userId}&v=3`);
     expect(initialRes.statusCode).to.equal(200);
@@ -69,17 +72,17 @@ describe('HTTP /userInfo cache invalidation on nickname updates', function() {
     });
     expect(notModifiedRes.statusCode).to.equal(304);
 
-    // 2. 更新暱稱後，舊 ETag 不可再命中 304，且帶 _t 快取穿透參數的請求應回傳 no-cache 與最新暱稱
+    // 2. 更新暱稱後，帶入新版本號 _t 的請求會避開舊網址快取，且新版本網址本身仍正常使用 60 秒短期公開快取
     editUserAbout(userId, {
       description: '',
       picture: null,
       nickname: '更新後暱稱'
     });
 
-    const bustedRes = invokeUserInfo(`/userInfo?id=${userId}&v=3&_t=1700000000000_1`);
-    expect(bustedRes.statusCode).to.equal(200);
-    expect(bustedRes.body.name).to.equal('更新後暱稱');
-    expect(bustedRes.headers['cache-control']).to.equal('no-cache');
+    const versionedRes = invokeUserInfo(`/userInfo?id=${userId}&v=3&_t=0_1`);
+    expect(versionedRes.statusCode).to.equal(200);
+    expect(versionedRes.body.name).to.equal('更新後暱稱');
+    expect(versionedRes.headers['cache-control']).to.equal('public, max-age=60');
 
     const revalidatedRes = invokeUserInfo(`/userInfo?id=${userId}&v=3`, {
       'if-none-match': initialEtag
@@ -104,5 +107,11 @@ describe('HTTP /userInfo cache invalidation on nickname updates', function() {
     });
     expect(afterClearRes.statusCode).to.equal(200);
     expect(afterClearRes.body.name).to.equal(initialName);
+
+    // 4. 處於 archived 狀態的封存帳號仍維持 no-cache
+    dbUserArchive.update(userId, { $set: { status: 'archived' } });
+    const archivedRes = invokeUserInfo(`/userInfo?id=${userId}&v=3&_t=0_2`);
+    expect(archivedRes.statusCode).to.equal(200);
+    expect(archivedRes.headers['cache-control']).to.equal('no-cache');
   });
 });

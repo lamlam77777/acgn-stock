@@ -148,15 +148,25 @@ test('populateUserLink stale async response protection and HTTP cache-busting te
   t.equal(pendingAjaxCalls.length, 1, 'first AJAX request dispatched');
   const slowRequest = pendingAjaxCalls[0];
 
-  // 3. 暱稱更新後觸發快取失效，再於同一容器發起第二個（快速）請求
+  // 3. 暱稱更新後觸發快取失效，_t 應遞增為穩定版本號（使新版本網址仍能使用 60 秒瀏覽器快取，且不影響其他使用者）
   invalidateUserInfoCache('user1');
   const bustedOptions = userInfoRequestOptions('user1');
-  t.ok(bustedOptions.data._t, 'HTTP cache-busting _t parameter is added after invalidation');
+  t.equal(bustedOptions.data._t, '0_1', 'HTTP data version _t is set deterministically after invalidation');
+  t.equal(
+    userInfoRequestOptions('user1').data._t,
+    '0_1',
+    'subsequent requests reuse the same versioned _t URL so 60s public HTTP cache remains effective'
+  );
+  t.deepEqual(
+    userInfoRequestOptions('untouchedUser').data,
+    { id: 'untouchedUser', v: 3 },
+    'other users continue using unbusted v=3 query'
+  );
 
   const secondPromise = populateUserLink($container, 'user1');
   t.equal(pendingAjaxCalls.length, 2, 'second AJAX request dispatched bypassing stale memory and HTTP cache');
   const fastRequest = pendingAjaxCalls[1];
-  t.equal(fastRequest.data._t, bustedOptions.data._t, 'dispatched AJAX carries new _t parameter');
+  t.equal(fastRequest.data._t, '0_1', 'dispatched AJAX carries deterministic versioned _t parameter');
 
   // 4. 第二個新請求先返回，寫入「新暱稱」
   fastRequest.success({

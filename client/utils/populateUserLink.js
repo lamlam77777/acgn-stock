@@ -20,16 +20,9 @@ const USER_INFO_MEMORY_CACHE_TTL_MS = 30000;
 const userInfoCache = new Map();
 const globalUserInfoCacheVersion = new ReactiveVar(0);
 const perUserCacheVersionDict = new ReactiveDict();
-const userHttpCacheBustMap = new Map();
-let globalHttpCacheBustToken = '';
-let nextBustCounter = 0;
+let globalHttpDataVersion = 0;
+const userHttpDataVersionMap = new Map();
 let nextContainerRequestSeq = 0;
-
-function generateCacheBustToken() {
-  nextBustCounter += 1;
-
-  return `${Date.now()}_${nextBustCounter}`;
-}
 
 function getGlobalCacheVersion() {
   return globalUserInfoCacheVersion.get();
@@ -49,11 +42,10 @@ function deleteUserEntriesFromMemoryCache(userId) {
 }
 
 export function invalidateUserInfoCache(userId) {
-  const bustToken = generateCacheBustToken();
   if (! userId) {
     userInfoCache.clear();
-    userHttpCacheBustMap.clear();
-    globalHttpCacheBustToken = bustToken;
+    userHttpDataVersionMap.clear();
+    globalHttpDataVersion += 1;
     const nextGlobalVersion = Tracker.nonreactive(getGlobalCacheVersion) + 1;
     globalUserInfoCacheVersion.set(nextGlobalVersion);
 
@@ -61,7 +53,8 @@ export function invalidateUserInfoCache(userId) {
   }
 
   deleteUserEntriesFromMemoryCache(userId);
-  userHttpCacheBustMap.set(userId, bustToken);
+  const nextDataVersion = (userHttpDataVersionMap.get(userId) || 0) + 1;
+  userHttpDataVersionMap.set(userId, nextDataVersion);
   const currentVersion = Tracker.nonreactive(() => {
     return getUserCacheVersion(userId);
   });
@@ -69,12 +62,12 @@ export function invalidateUserInfoCache(userId) {
 }
 
 // 產生 /userInfo 的 ajax 參數；本人或具有特定身份組者會帶上登入憑證以取得原始名稱
-// v 參數用於避開舊版（未經雜湊處理或長效快取）的瀏覽器快取；_t 用於快取失效後穿透瀏覽器 HTTP 快取
+// v 參數用於避開舊版快取；_t 為該使用者於本工作階段的資料版本號，使新版本網址避開舊快取後仍可正常使用 60 秒公開快取
 export function userInfoRequestOptions(userId) {
   const data = { id: userId, v: 3 };
-  const bustToken = userHttpCacheBustMap.get(userId) || globalHttpCacheBustToken;
-  if (bustToken) {
-    data._t = bustToken;
+  const userVersion = userHttpDataVersionMap.get(userId) || 0;
+  if (globalHttpDataVersion > 0 || userVersion > 0) {
+    data._t = `${globalHttpDataVersion}_${userVersion}`;
   }
 
   const options = {

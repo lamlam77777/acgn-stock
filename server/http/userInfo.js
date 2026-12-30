@@ -23,10 +23,11 @@ function isEtagMatched(ifNoneMatchHeader, etag) {
 // 以Ajax方式發布使用者顯示資訊
 // 若使用者已設定自訂暱稱，優先回傳自訂暱稱；否則一般請求回傳經雜湊處理的帳號名稱。
 // 帶有 raw=1 與 X-Login-Token 的請求，若請求者為本人或具有特定身份組，未設暱稱時回傳原始帳號名稱且不允許公開快取。
+// 前端在暱稱變更後會遞增網址版本參數 _t，新版本網址本身亦可正常享有 60 秒短期公開快取。
 export function handleUserInfoRequest(req, res) {
   debug.log('connectHandlers userName');
   const { query } = url.parse(req.url);
-  const { id: userId, raw, _t: cacheBust } = querystring.parse(query);
+  const { id: userId, raw } = querystring.parse(query);
 
   const userData = dbUserArchive.findOne(userId, {
     fields: {
@@ -69,7 +70,7 @@ export function handleUserInfoRequest(req, res) {
   if (! raw) {
     const etag = `"${crypto.createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
     res.setHeader('ETag', etag);
-    if (userData.status === 'registered' && ! cacheBust) {
+    if (userData.status === 'registered') {
       res.setHeader('Cache-Control', 'public, max-age=60');
     }
     else {

@@ -31,6 +31,12 @@ const schema = new SimpleSchema({
     type: Date,
     optional: true
   },
+  // 個人資訊跨集合同步版本號
+  syncVersion: {
+    type: SimpleSchema.Integer,
+    min: 0,
+    optional: true
+  },
   // 帳號驗證來源
   validateType: {
     type: String,

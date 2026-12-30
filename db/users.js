@@ -180,6 +180,12 @@ const schema = new SimpleSchema({
         type: Date,
         optional: true
       },
+      // 個人資訊與封存庫跨集合同步版本號
+      syncVersion: {
+        type: SimpleSchema.Integer,
+        min: 0,
+        optional: true
+      },
       // 金錢數量
       money: {
         type: SimpleSchema.Integer,
