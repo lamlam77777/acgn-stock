@@ -82,6 +82,8 @@ export function editUserAbout(userId, newUserAbout) {
 
   if (isNicknameChanged) {
     const now = new Date();
+    let shouldInsertNicknameLog = true;
+
     if (normalizedNickname !== null) {
       const cooldownCutoff = new Date(now.getTime() - cooldownMs);
       const updatedCount = Meteor.users.update({
@@ -115,7 +117,8 @@ export function editUserAbout(userId, newUserAbout) {
     else {
       const updatedCount = Meteor.users.update({
         _id: userId,
-        'profile.ban': { $ne: 'editUserAbout' }
+        'profile.ban': { $ne: 'editUserAbout' },
+        'profile.nickname': oldNickname
       }, {
         $set: {
           about: aboutData
@@ -126,7 +129,19 @@ export function editUserAbout(userId, newUserAbout) {
       });
 
       if (! updatedCount) {
-        throw new Meteor.Error(403, '您現在被金融管理會禁止了編輯個人資訊！');
+        shouldInsertNicknameLog = false;
+        const fallbackUpdatedCount = Meteor.users.update({
+          _id: userId,
+          'profile.ban': { $ne: 'editUserAbout' }
+        }, {
+          $set: {
+            about: aboutData
+          }
+        });
+
+        if (! fallbackUpdatedCount) {
+          throw new Meteor.Error(403, '您現在被金融管理會禁止了編輯個人資訊！');
+        }
       }
 
       dbUserArchive.update(userId, {
@@ -139,15 +154,17 @@ export function editUserAbout(userId, newUserAbout) {
       });
     }
 
-    dbLog.insert({
-      logType: '修改暱稱',
-      userId: [userId],
-      data: {
-        oldNickname,
-        newNickname: normalizedNickname
-      },
-      createdAt: now
-    });
+    if (shouldInsertNicknameLog) {
+      dbLog.insert({
+        logType: '修改暱稱',
+        userId: [userId],
+        data: {
+          oldNickname,
+          newNickname: normalizedNickname
+        },
+        createdAt: now
+      });
+    }
   }
   else {
     const updatedCount = Meteor.users.update({

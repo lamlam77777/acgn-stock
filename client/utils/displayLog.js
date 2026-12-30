@@ -8,11 +8,13 @@ import { populateUserLink } from '/client/utils/populateUserLink';
 import { stoneDisplayName, currencyFormat } from './helpers';
 
 Template.displayLog.onRendered(function() {
-  this.$('[data-user-link]').each((_, elem) => {
-    const $link = $(elem);
-    const userId = $link.attr('data-user-link');
+  this.autorun(() => {
+    this.$('[data-user-link]').each((_, elem) => {
+      const $link = $(elem);
+      const userId = $link.attr('data-user-link');
 
-    populateUserLink($link, userId);
+      populateUserLink($link, userId);
+    });
   });
 
   this.$('[data-company-link]').each((_, elem) => {

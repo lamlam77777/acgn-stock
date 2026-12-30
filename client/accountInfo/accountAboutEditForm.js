@@ -56,6 +56,7 @@ Template.accountAboutEditForm.onCreated(function() {
   this.saveModel = () => {
     saveAboutModel(this.model.get());
   };
+  this.model.set({ ...(this.data || {}) });
 });
 
 Template.accountAboutEditForm.onRendered(function() {
@@ -127,7 +128,15 @@ Template.accountAboutEditForm.events({
   },
   reset(event, templateInstance) {
     event.preventDefault();
-    templateInstance.model.set({ ...(templateInstance.data || {}) });
+    const initialModel = { ...(templateInstance.data || {}) };
+    templateInstance.model.set(initialModel);
+    templateInstance.$('[name]').each((index, elem) => {
+      const $elem = $(elem);
+      const fieldName = $elem.attr('name');
+      if (fieldName) {
+        $elem.val(initialModel[fieldName] || '');
+      }
+    });
   }
 });
 

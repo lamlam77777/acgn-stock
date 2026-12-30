@@ -15,9 +15,7 @@ Template.editAccount.onCreated(function() {
       return null;
     }
 
-    const user = paramUser();
-
-    return (user && user.about) ? user : null;
+    return paramUser();
   };
 
   this.autorunWithIdleSupport(() => {
@@ -41,7 +39,8 @@ Template.editAccount.helpers({
       initialNickname: profile.nickname || '',
       nickname: profile.nickname || '',
       lastNicknameChangedAt: profile.lastNicknameChangedAt || null,
-      ...about
+      description: '',
+      ...(about || {})
     };
   }
 });

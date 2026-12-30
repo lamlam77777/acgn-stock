@@ -876,7 +876,9 @@ function drawUserRankChart(templateInstance) {
         const truncatedName = userNameChars.length > 13
           ? userNameChars.slice(0, 12).join('') + '...'
           : userName;
-        userNameHash[rankData.userId] = _.escape(truncatedName);
+        userNameHash[rankData.userId] = truncatedName
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
       }
     });
   });
