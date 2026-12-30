@@ -2,8 +2,8 @@ import { Meteor } from 'meteor/meteor';
 import { check, Match } from 'meteor/check';
 
 import { dbViolationCases } from '/db/dbViolationCases';
-import { dbUserArchive } from '/db/dbUserArchive';
 import { dbLog } from '/db/dbLog';
+import { syncUserArchiveFromMainUser } from '/server/methods/accounts/editUserAbout';
 import { debug } from '/server/imports/utils/debug';
 import { limitMethod } from '/server/imports/utils/rateLimit';
 import { guardUser } from '/common/imports/guards';
@@ -42,16 +42,7 @@ export function clearUserAbout(currentUser, { userId, reason, violationCaseId })
     }
   });
 
-  dbUserArchive.update(userId, {
-    $set: {
-      about: {
-        description: ''
-      }
-    },
-    $unset: {
-      nickname: ''
-    }
-  });
+  syncUserArchiveFromMainUser(userId);
 
   dbLog.insert({
     logType: '清除簡介',

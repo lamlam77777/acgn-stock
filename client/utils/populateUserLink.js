@@ -2,6 +2,7 @@ import { $ } from 'meteor/jquery';
 import { _ } from 'meteor/underscore';
 import { Meteor } from 'meteor/meteor';
 import { Accounts } from 'meteor/accounts-base';
+import { Tracker } from 'meteor/tracker';
 import { ReactiveVar } from 'meteor/reactive-var';
 import { ReactiveDict } from 'meteor/reactive-dict';
 import { FlowRouter } from 'meteor/kadira:flow-router';
@@ -19,27 +20,66 @@ const USER_INFO_MEMORY_CACHE_TTL_MS = 30000;
 const userInfoCache = new Map();
 const globalUserInfoCacheVersion = new ReactiveVar(0);
 const perUserCacheVersionDict = new ReactiveDict();
+const userHttpCacheBustMap = new Map();
+let globalHttpCacheBustToken = '';
+let nextBustCounter = 0;
+let nextContainerRequestSeq = 0;
+
+function generateCacheBustToken() {
+  nextBustCounter += 1;
+
+  return `${Date.now()}_${nextBustCounter}`;
+}
+
+function getGlobalCacheVersion() {
+  return globalUserInfoCacheVersion.get();
+}
+
+function getUserCacheVersion(userId) {
+  return perUserCacheVersionDict.get(userId) || 0;
+}
+
+function deleteUserEntriesFromMemoryCache(userId) {
+  const prefix = `${userId}:`;
+  Array.from(userInfoCache.keys()).forEach((key) => {
+    if (key.indexOf(prefix) === 0) {
+      userInfoCache.delete(key);
+    }
+  });
+}
 
 export function invalidateUserInfoCache(userId) {
+  const bustToken = generateCacheBustToken();
   if (! userId) {
     userInfoCache.clear();
-    globalUserInfoCacheVersion.set(globalUserInfoCacheVersion.get() + 1);
+    userHttpCacheBustMap.clear();
+    globalHttpCacheBustToken = bustToken;
+    const nextGlobalVersion = Tracker.nonreactive(getGlobalCacheVersion) + 1;
+    globalUserInfoCacheVersion.set(nextGlobalVersion);
 
     return;
   }
 
-  userInfoCache.delete(`${userId}:0`);
-  userInfoCache.delete(`${userId}:1`);
-  const currentVersion = perUserCacheVersionDict.get(userId) || 0;
+  deleteUserEntriesFromMemoryCache(userId);
+  userHttpCacheBustMap.set(userId, bustToken);
+  const currentVersion = Tracker.nonreactive(() => {
+    return getUserCacheVersion(userId);
+  });
   perUserCacheVersionDict.set(userId, currentVersion + 1);
 }
 
 // 產生 /userInfo 的 ajax 參數；本人或具有特定身份組者會帶上登入憑證以取得原始名稱
-// v 參數用於避開舊版（未經雜湊處理或長效快取）的瀏覽器快取
+// v 參數用於避開舊版（未經雜湊處理或長效快取）的瀏覽器快取；_t 用於快取失效後穿透瀏覽器 HTTP 快取
 export function userInfoRequestOptions(userId) {
+  const data = { id: userId, v: 3 };
+  const bustToken = userHttpCacheBustMap.get(userId) || globalHttpCacheBustToken;
+  if (bustToken) {
+    data._t = bustToken;
+  }
+
   const options = {
     url: '/userInfo',
-    data: { id: userId, v: 3 }
+    data
   };
 
   const loginToken = Accounts._storedLoginToken();
@@ -53,26 +93,30 @@ export function userInfoRequestOptions(userId) {
 
 function fetchUserInfo(userId) {
   const requestOptions = userInfoRequestOptions(userId);
-  const cacheKey = `${userId}:${requestOptions.data.raw ? 1 : 0}`;
+  const cacheKey = `${userId}:${requestOptions.data.raw ? 1 : 0}:${requestOptions.data._t || 0}`;
   const now = Date.now();
   const cached = userInfoCache.get(cacheKey);
   if (cached && cached.expireAt > now) {
     return cached.promise;
   }
 
+  let currentPromise;
   const promise = new Promise((resolve, reject) => {
-    $.ajax({
-      ...requestOptions,
+    $.ajax(Object.assign({}, requestOptions, {
       dataType: 'json',
       success: (result) => {
         resolve(result);
       },
       error: (xhr, status, err) => {
-        userInfoCache.delete(cacheKey);
+        const activeCached = userInfoCache.get(cacheKey);
+        if (activeCached && activeCached.promise === currentPromise) {
+          userInfoCache.delete(cacheKey);
+        }
         reject(err);
       }
-    });
+    }));
   });
+  currentPromise = promise;
 
   userInfoCache.set(cacheKey, {
     promise,
@@ -83,9 +127,11 @@ function fetchUserInfo(userId) {
 }
 
 export async function populateUserLink($container, userId) {
-  const targetMarker = userId || '';
-  $container.data('userLinkTargetId', targetMarker);
-  globalUserInfoCacheVersion.get();
+  nextContainerRequestSeq += 1;
+  const requestSeq = nextContainerRequestSeq;
+  $container.data('userLinkRequestSeq', requestSeq);
+
+  const capturedGlobalVersion = getGlobalCacheVersion();
 
   if (! userId) {
     $container.text('（無資料）');
@@ -100,11 +146,22 @@ export async function populateUserLink($container, userId) {
     return;
   }
 
-  perUserCacheVersionDict.get(userId);
+  const capturedUserVersion = getUserCacheVersion(userId);
+
+  const isStaleRequest = () => {
+    if ($container.data('userLinkRequestSeq') !== requestSeq) {
+      return true;
+    }
+
+    return Tracker.nonreactive(() => {
+      return getGlobalCacheVersion() !== capturedGlobalVersion ||
+        getUserCacheVersion(userId) !== capturedUserVersion;
+    });
+  };
 
   try {
     const { name: userName, status, validateType } = await fetchUserInfo(userId);
-    if ($container.data('userLinkTargetId') !== targetMarker) {
+    if (isStaleRequest()) {
       return;
     }
 
@@ -119,7 +176,7 @@ export async function populateUserLink($container, userId) {
     }
   }
   catch (err) {
-    if ($container.data('userLinkTargetId') !== targetMarker) {
+    if (isStaleRequest()) {
       return;
     }
 

@@ -19,6 +19,47 @@ function formatRemainingCooldown(cooldownMs, elapsedMs) {
     : `${remainingMinutes} 分鐘`;
 }
 
+// 以 Meteor.users 主檔當前最新狀態為準，單向同步至 dbUserArchive，避免併發交錯造成兩邊不一致
+export function syncUserArchiveFromMainUser(userId) {
+  const latestUser = Meteor.users.findOne(userId, {
+    fields: {
+      'profile.nickname': 1,
+      'profile.lastNicknameChangedAt': 1,
+      about: 1
+    }
+  });
+
+  if (! latestUser) {
+    return;
+  }
+
+  const setFields = {
+    about: latestUser.about || { description: '' }
+  };
+  const unsetFields = {};
+
+  if (latestUser.profile && latestUser.profile.nickname) {
+    setFields.nickname = latestUser.profile.nickname;
+  }
+  else {
+    unsetFields.nickname = '';
+  }
+
+  if (latestUser.profile && latestUser.profile.lastNicknameChangedAt) {
+    setFields.lastNicknameChangedAt = latestUser.profile.lastNicknameChangedAt;
+  }
+  else {
+    unsetFields.lastNicknameChangedAt = '';
+  }
+
+  const modifier = { $set: setFields };
+  if (! _.isEmpty(unsetFields)) {
+    modifier.$unset = unsetFields;
+  }
+
+  dbUserArchive.update(userId, modifier);
+}
+
 Meteor.methods({
   editUserAbout(newUserAbout) {
     check(this.userId, String);
@@ -83,8 +124,16 @@ export function editUserAbout(userId, newUserAbout) {
   if (isNicknameChanged) {
     const now = new Date();
     let shouldInsertNicknameLog = true;
+    let loggedOldNickname = oldNickname;
 
     if (normalizedNickname !== null) {
+      const preUpdateUser = Meteor.users.findByIdOrThrow(userId, {
+        fields: {
+          'profile.nickname': 1
+        }
+      });
+      loggedOldNickname = (preUpdateUser.profile && preUpdateUser.profile.nickname) || null;
+
       const cooldownCutoff = new Date(now.getTime() - cooldownMs);
       const updatedCount = Meteor.users.update({
         _id: userId,
@@ -106,13 +155,7 @@ export function editUserAbout(userId, newUserAbout) {
         throw new Meteor.Error(403, '距離上次修改暱稱尚未滿冷卻時間或目前已被禁止編輯個人資訊！');
       }
 
-      dbUserArchive.update(userId, {
-        $set: {
-          about: aboutData,
-          nickname: normalizedNickname,
-          lastNicknameChangedAt: now
-        }
-      });
+      shouldInsertNicknameLog = loggedOldNickname !== normalizedNickname;
     }
     else {
       const updatedCount = Meteor.users.update({
@@ -143,23 +186,16 @@ export function editUserAbout(userId, newUserAbout) {
           throw new Meteor.Error(403, '您現在被金融管理會禁止了編輯個人資訊！');
         }
       }
-
-      dbUserArchive.update(userId, {
-        $set: {
-          about: aboutData
-        },
-        $unset: {
-          nickname: ''
-        }
-      });
     }
+
+    syncUserArchiveFromMainUser(userId);
 
     if (shouldInsertNicknameLog) {
       dbLog.insert({
         logType: '修改暱稱',
         userId: [userId],
         data: {
-          oldNickname,
+          oldNickname: loggedOldNickname,
           newNickname: normalizedNickname
         },
         createdAt: now
@@ -178,9 +214,7 @@ export function editUserAbout(userId, newUserAbout) {
       throw new Meteor.Error(403, '您現在被金融管理會禁止了編輯個人資訊！');
     }
 
-    dbUserArchive.update(userId, {
-      $set: { about: aboutData }
-    });
+    syncUserArchiveFromMainUser(userId);
   }
 }
 limitMethod('editUserAbout');

@@ -1,3 +1,4 @@
+import http from 'http';
 import { Meteor } from 'meteor/meteor';
 import { resetDatabase } from 'meteor/xolvio:cleaner';
 import { Accounts } from 'meteor/accounts-base';
@@ -146,6 +147,93 @@ describe('method editUserAbout', function() {
 
       nickname = '\u3164';
       runEditUserAbout().must.throw(Meteor.Error, '暱稱不可包含換行、控制字元或隱藏字元！ [403]');
+    });
+
+    it('should keep Meteor.users and dbUserArchive consistent when clear and set interleave concurrently', function(done) {
+      const oldDate = new Date(Date.now() - 86400000 - 5000);
+      Meteor.users.update(userId, {
+        $set: {
+          'profile.nickname': '舊名稱',
+          'profile.lastNicknameChangedAt': oldDate
+        }
+      });
+      dbUserArchive.update(userId, {
+        $set: {
+          nickname: '舊名稱',
+          lastNicknameChangedAt: oldDate
+        }
+      });
+
+      // 合法的最小 PNG 檔頭，供 checkImageUrl 通過圖片格式檢查
+      const minimalPngBuffer = Buffer.from([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52
+      ]);
+
+      const runConcurrentSetInFiber = Meteor.bindEnvironment(() => {
+        editUserAbout(userId, {
+          description: '請求B簡介',
+          picture: null,
+          nickname: '新名稱'
+        });
+      });
+
+      let concurrentError = null;
+      const imageServer = http.createServer((req, res) => {
+        try {
+          // 在請求 A 等待圖片驗證（Fiber 讓出）期間，請求 B 搶先完成設定「新名稱」
+          runConcurrentSetInFiber();
+        }
+        catch (err) {
+          concurrentError = err;
+        }
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        res.end(minimalPngBuffer);
+      });
+
+      imageServer.listen(0, '127.0.0.1', Meteor.bindEnvironment(() => {
+        const { port } = imageServer.address();
+        const slowPictureUrl = `http://127.0.0.1:${port}/avatar.png`;
+
+        try {
+          // 請求 A 嘗試清除「舊名稱」並更新簡介與大頭貼
+          editUserAbout(userId, {
+            description: '請求A簡介',
+            picture: slowPictureUrl,
+            nickname: ''
+          });
+
+          expect(concurrentError).to.be.null();
+
+          const finalUser = Meteor.users.findOne(userId);
+          const finalArchive = dbUserArchive.findOne(userId);
+
+          // 主檔與封存庫的暱稱及簡介必須完全一致，封存庫的新暱稱不可被請求 A 的 fallback 誤刪
+          expect(finalUser.profile.nickname).to.equal('新名稱');
+          expect(finalArchive.nickname).to.equal('新名稱');
+          expect(finalUser.about.description).to.equal('請求A簡介');
+          expect(finalArchive.about.description).to.equal('請求A簡介');
+
+          const logs = dbLog.find({
+            logType: '修改暱稱',
+            userId: [userId]
+          }).fetch();
+          expect(logs).to.have.length(1);
+          expect(logs[0].data).to.eql({
+            oldNickname: '舊名稱',
+            newNickname: '新名稱'
+          });
+
+          imageServer.close(() => {
+            done();
+          });
+        }
+        catch (err) {
+          imageServer.close(() => {
+            done(err);
+          });
+        }
+      }));
     });
   });
 });
