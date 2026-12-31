@@ -53,8 +53,13 @@ export function placeStone({ userId, companyId, stoneType }, resourceLocked = fa
     return;
   }
 
+  const incFields = { [`profile.stones.${stoneType}`]: -1 };
+  if (stoneType === 'saint') {
+    incFields['profile.syncVersion'] = 1;
+  }
+
   dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
-  Meteor.users.update(userId, { $inc: { [`profile.stones.${stoneType}`]: -1 } });
+  Meteor.users.update(userId, { $inc: incFields });
 }
 
 limitMethod('placeStone');

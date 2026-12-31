@@ -50,8 +50,13 @@ export function retrieveStone({ userId, companyId }, resourceLocked = false) {
 
   const { _id: companyStoneId, stoneType } = companyStoneData;
 
+  const incFields = { [`profile.stones.${stoneType}`]: 1 };
+  if (stoneType === 'saint') {
+    incFields['profile.syncVersion'] = 1;
+  }
+
   dbCompanyStones.remove(companyStoneId);
-  Meteor.users.update(userId, { $inc: { [`profile.stones.${stoneType}`]: 1 } });
+  Meteor.users.update(userId, { $inc: incFields });
 }
 
 limitMethod('retrieveStone');

@@ -32,7 +32,10 @@ export function assignUserRole(currentUser, { userId, role, reason }) {
     throw new Meteor.Error(404, `使用者 ${userId} 已經具有 ${roleDisplayName(role)} 的身份！`);
   }
 
-  Meteor.users.update(userId, { $addToSet: { 'profile.roles': role } });
+  Meteor.users.update(userId, {
+    $addToSet: { 'profile.roles': role },
+    $inc: { 'profile.syncVersion': 1 }
+  });
   dbLog.insert({
     logType: '身份指派',
     userId: [currentUserId, userId],

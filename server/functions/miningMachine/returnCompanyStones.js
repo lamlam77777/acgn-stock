@@ -13,7 +13,12 @@ export function returnCompanyStones(companyId) {
   const userBulk = Meteor.users.rawCollection().initializeUnorderedBulkOp();
 
   companyStonesCursor.forEach(({ userId, stoneType }) => {
-    userBulk.find({ _id: userId }).updateOne({ $inc: { [`profile.stones.${stoneType}`]: 1 } });
+    const incFields = { [`profile.stones.${stoneType}`]: 1 };
+    if (stoneType === 'saint') {
+      incFields['profile.syncVersion'] = 1;
+    }
+
+    userBulk.find({ _id: userId }).updateOne({ $inc: incFields });
   });
 
   Meteor.wrapAsync(userBulk.execute, userBulk)();

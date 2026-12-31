@@ -55,12 +55,15 @@ export function buyStone({ userId, stoneType, amount }, resourceLocked = false) 
     return;
   }
 
-  Meteor.users.update(userId, {
-    $inc: {
-      'profile.money': -cost,
-      [`profile.stones.${stoneType}`]: amount
-    }
-  });
+  const incFields = {
+    'profile.money': -cost,
+    [`profile.stones.${stoneType}`]: amount
+  };
+  if (stoneType === 'saint') {
+    incFields['profile.syncVersion'] = 1;
+  }
+
+  Meteor.users.update(userId, { $inc: incFields });
   dbLog.insert({
     logType: '購買得石',
     userId: [userId],

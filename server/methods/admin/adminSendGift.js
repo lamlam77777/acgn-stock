@@ -46,7 +46,7 @@ Meteor.methods({
     return true;
   }
 });
-function adminSendGift(currentUser, { userType, giftType, amount, reason, days, users }) {
+export function adminSendGift(currentUser, { userType, giftType, amount, reason, days, users }) {
   debug.log('adminSendGift', { currentUser, userType, giftType, amount, reason, days, users });
 
   guardUser(currentUser).checkHasAnyRoles('superAdmin', 'planner');
@@ -75,7 +75,10 @@ function adminSendGift(currentUser, { userType, giftType, amount, reason, days, 
 
   switch (giftType) {
     case 'saintStone':
-      userModifier.$inc = { 'profile.stones.saint': amount };
+      userModifier.$inc = {
+        'profile.stones.saint': amount,
+        'profile.syncVersion': 1
+      };
       break;
     case 'rainbowStone':
       userModifier.$inc = { 'profile.stones.rainbow': amount };

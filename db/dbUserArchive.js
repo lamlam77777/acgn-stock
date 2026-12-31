@@ -31,7 +31,7 @@ const schema = new SimpleSchema({
     type: Date,
     optional: true
   },
-  // 個人資訊跨集合同步版本號
+  // 跨集合／換季封存欄位（簡介、暱稱、身份組、禁令、聖晶石）同步版本號
   syncVersion: {
     type: SimpleSchema.Integer,
     min: 0,

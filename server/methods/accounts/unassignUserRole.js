@@ -32,7 +32,10 @@ export function unassignUserRole(currentUser, { userId, role, reason }) {
     throw new Meteor.Error(404, `使用者 ${userId} 並不具有 ${roleDisplayName(role)} 的身份！`);
   }
 
-  Meteor.users.update(userId, { $pull: { 'profile.roles': role } });
+  Meteor.users.update(userId, {
+    $pull: { 'profile.roles': role },
+    $inc: { 'profile.syncVersion': 1 }
+  });
   dbLog.insert({
     logType: '身份解除',
     userId: [currentUserId, userId],

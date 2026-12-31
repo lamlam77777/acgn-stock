@@ -24,7 +24,7 @@ Meteor.methods({
   }
 });
 
-function banUser(currentUser, { userId, reason, banType, violationCaseId }) {
+export function banUser(currentUser, { userId, reason, banType, violationCaseId }) {
   debug.log('banUser', { user: currentUser, userId, reason, banType, violationCaseId });
 
   guardUser(currentUser).checkHasRole('fscMember');
@@ -40,10 +40,16 @@ function banUser(currentUser, { userId, reason, banType, violationCaseId }) {
   }
 
   if (shouldBan) {
-    Meteor.users.update(userId, { $addToSet: { 'profile.ban': banType } });
+    Meteor.users.update(userId, {
+      $addToSet: { 'profile.ban': banType },
+      $inc: { 'profile.syncVersion': 1 }
+    });
   }
   else {
-    Meteor.users.update(userId, { $pull: { 'profile.ban': banType } });
+    Meteor.users.update(userId, {
+      $pull: { 'profile.ban': banType },
+      $inc: { 'profile.syncVersion': 1 }
+    });
   }
 
   const logTypeMap = shouldBan ? {

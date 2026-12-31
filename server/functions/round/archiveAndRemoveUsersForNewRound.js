@@ -2,10 +2,73 @@ import { Meteor } from 'meteor/meteor';
 import { _ } from 'meteor/underscore';
 
 import { dbUserArchive } from '/db/dbUserArchive';
-import { buildSyncVersionCondition } from '/server/methods/accounts/editUserAbout';
+import {
+  buildSyncVersionCondition,
+  buildNicknameCondition
+} from '/server/methods/accounts/editUserAbout';
 
 const MAX_PER_USER_ARCHIVE_RETRIES = 20;
 const MAX_SWEEP_PASSES = 10;
+
+function normalizeAboutSnapshot(about) {
+  const result = {
+    description: (about && typeof about.description === 'string') ? about.description : ''
+  };
+  if (about && typeof about.picture === 'string' && about.picture) {
+    result.picture = about.picture;
+  }
+
+  return result;
+}
+
+function buildArraySnapshotCondition(fieldPath, normalizedArray) {
+  if (normalizedArray.length === 0) {
+    return {
+      $or: [
+        { [fieldPath]: { $exists: false } },
+        { [fieldPath]: [] }
+      ]
+    };
+  }
+
+  return { [fieldPath]: normalizedArray };
+}
+
+function buildSaintStonesSnapshotCondition(rawSaintStones) {
+  if (rawSaintStones === 0) {
+    return {
+      $or: [
+        { 'profile.stones.saint': { $exists: false } },
+        { 'profile.stones.saint': 0 }
+      ]
+    };
+  }
+
+  return { 'profile.stones.saint': rawSaintStones };
+}
+
+function isArchiveAlignedWithSnapshot(verifiedArchive, expectedArchive) {
+  if (! verifiedArchive || verifiedArchive.status !== 'archived') {
+    return false;
+  }
+
+  const archiveSyncVersion = typeof verifiedArchive.syncVersion === 'number' ? verifiedArchive.syncVersion : 0;
+  const archiveRoles = Array.isArray(verifiedArchive.roles) ? verifiedArchive.roles : [];
+  const archiveBan = Array.isArray(verifiedArchive.ban) ? verifiedArchive.ban : [];
+  const archiveSaintStones = typeof verifiedArchive.saintStones === 'number' ? verifiedArchive.saintStones : 0;
+  const archiveNickname = verifiedArchive.nickname || null;
+
+  return (
+    archiveSyncVersion === expectedArchive.syncVersion &&
+    verifiedArchive.name === expectedArchive.name &&
+    verifiedArchive.validateType === expectedArchive.validateType &&
+    _.isEqual(archiveRoles, expectedArchive.roles) &&
+    _.isEqual(archiveBan, expectedArchive.ban) &&
+    archiveSaintStones === expectedArchive.saintStones &&
+    archiveNickname === expectedArchive.nickname &&
+    _.isEqual(normalizeAboutSnapshot(verifiedArchive.about), expectedArchive.about)
+  );
+}
 
 export function archiveAndRemoveSingleUser(userId) {
   for (let attempt = 0; attempt < MAX_PER_USER_ARCHIVE_RETRIES; attempt += 1) {
@@ -17,45 +80,42 @@ export function archiveAndRemoveSingleUser(userId) {
     const profile = userData.profile || {};
     const stones = profile.stones || {};
     const userSyncVersion = typeof profile.syncVersion === 'number' ? profile.syncVersion : 0;
+    const normalizedRoles = Array.isArray(profile.roles) ? profile.roles : [];
+    const normalizedBan = Array.isArray(profile.ban) ? profile.ban : [];
+    const rawSaintStones = typeof stones.saint === 'number' ? stones.saint : 0;
+    const normalizedSaintStones = Math.max(0, rawSaintStones);
+    const normalizedAbout = normalizeAboutSnapshot(userData.about);
+    const currentNickname = profile.nickname || null;
 
-    const baseArchiveSet = {
+    const archiveSet = {
       status: 'archived',
       name: profile.name,
       validateType: profile.validateType,
-      roles: Array.isArray(profile.roles) ? profile.roles : [],
-      saintStones: stones.saint || 0,
-      ban: Array.isArray(profile.ban) ? profile.ban : []
+      roles: normalizedRoles,
+      saintStones: normalizedSaintStones,
+      ban: normalizedBan,
+      about: normalizedAbout,
+      syncVersion: userSyncVersion
     };
+    const archiveUnset = {};
 
-    const snapshotSet = {
-      about: userData.about || { description: '' }
-    };
-    const snapshotUnset = {};
-
-    if (profile.nickname) {
-      snapshotSet.nickname = profile.nickname;
+    if (currentNickname) {
+      archiveSet.nickname = currentNickname;
     }
     else {
-      snapshotUnset.nickname = '';
+      archiveUnset.nickname = '';
     }
 
     if (profile.lastNicknameChangedAt) {
-      snapshotSet.lastNicknameChangedAt = profile.lastNicknameChangedAt;
+      archiveSet.lastNicknameChangedAt = profile.lastNicknameChangedAt;
     }
     else {
-      snapshotUnset.lastNicknameChangedAt = '';
-    }
-
-    if (typeof profile.syncVersion === 'number') {
-      snapshotSet.syncVersion = profile.syncVersion;
-    }
-    else {
-      snapshotUnset.syncVersion = '';
+      archiveUnset.lastNicknameChangedAt = '';
     }
 
     const existingArchive = dbUserArchive.findOne(userId, { fields: { _id: 1 } });
     if (! existingArchive) {
-      const insertDoc = Object.assign({ _id: userId }, baseArchiveSet, snapshotSet);
+      const insertDoc = Object.assign({ _id: userId }, archiveSet);
       try {
         dbUserArchive.insert(insertDoc);
       }
@@ -64,13 +124,11 @@ export function archiveAndRemoveSingleUser(userId) {
       }
     }
 
-    // 1. 將封存狀態設為 archived，並同步賽季結束時主檔的權限、禁令與聖晶石數量
-    dbUserArchive.update({ _id: userId }, { $set: baseArchiveSet });
-
-    // 2. 僅在封存庫之 syncVersion 未超前本次讀取的主檔快照時，才同步簡介、暱稱與冷卻時間，防止舊快照覆寫同時完成的較新暱稱
-    const snapshotModifier = { $set: snapshotSet };
-    if (! _.isEmpty(snapshotUnset)) {
-      snapshotModifier.$unset = snapshotUnset;
+    // 單一原子條件更新：僅在封存庫之 syncVersion 未超前本次讀取的主檔快照時，才寫入全部封存欄位
+    // （status、name、validateType、roles、ban、saintStones、about、nickname、lastNicknameChangedAt、syncVersion）
+    const archiveModifier = { $set: archiveSet };
+    if (! _.isEmpty(archiveUnset)) {
+      archiveModifier.$unset = archiveUnset;
     }
     dbUserArchive.update({
       _id: userId,
@@ -78,25 +136,46 @@ export function archiveAndRemoveSingleUser(userId) {
         { syncVersion: { $exists: false } },
         { syncVersion: { $lte: userSyncVersion } }
       ]
-    }, snapshotModifier);
+    }, archiveModifier);
 
-    // 3. 刪除主檔前確認封存庫已存在、狀態為 archived 且版本不落後於主檔快照，並以相同 syncVersion 條件移除主檔；
-    // 若期間使用者又完成了一次修改使主檔 syncVersion 遞增，條件刪除不會命中，將自動重試同步最新快照後再移除。
+    // 刪除主檔前確認封存庫已存在、狀態為 archived 且所有受保護欄位皆與本次主檔快照完全一致，
+    // 並於 remove selector 同時比對 syncVersion 與各快照欄位；若期間有任何更新則不會命中刪除並自動重試。
     const verifiedArchive = dbUserArchive.findOne(userId, {
       fields: {
         status: 1,
-        syncVersion: 1
+        syncVersion: 1,
+        name: 1,
+        validateType: 1,
+        roles: 1,
+        ban: 1,
+        saintStones: 1,
+        nickname: 1,
+        about: 1
       }
     });
-    const archiveSyncVersion = (verifiedArchive && typeof verifiedArchive.syncVersion === 'number')
-      ? verifiedArchive.syncVersion
-      : 0;
 
-    if (verifiedArchive && verifiedArchive.status === 'archived' && archiveSyncVersion >= userSyncVersion) {
+    const expectedArchive = {
+      syncVersion: userSyncVersion,
+      name: profile.name,
+      validateType: profile.validateType,
+      roles: normalizedRoles,
+      ban: normalizedBan,
+      saintStones: normalizedSaintStones,
+      nickname: currentNickname,
+      about: normalizedAbout
+    };
+
+    if (isArchiveAlignedWithSnapshot(verifiedArchive, expectedArchive)) {
       Meteor.users.remove({
         _id: userId,
+        'profile.name': profile.name,
+        'profile.validateType': profile.validateType,
         $and: [
-          buildSyncVersionCondition(userSyncVersion)
+          buildSyncVersionCondition(userSyncVersion),
+          buildNicknameCondition(currentNickname),
+          buildArraySnapshotCondition('profile.roles', normalizedRoles),
+          buildArraySnapshotCondition('profile.ban', normalizedBan),
+          buildSaintStonesSnapshotCondition(rawSaintStones)
         ]
       });
 

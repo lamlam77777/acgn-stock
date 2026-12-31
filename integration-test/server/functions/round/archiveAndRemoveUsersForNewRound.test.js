@@ -4,10 +4,19 @@ import { resetDatabase } from 'meteor/xolvio:cleaner';
 import expect from 'must';
 import sinon from 'sinon';
 
+import { dbSeason } from '/db/dbSeason';
 import { dbUserArchive } from '/db/dbUserArchive';
 import { editUserAbout } from '/server/methods/accounts/editUserAbout';
+import { assignUserRole } from '/server/methods/accounts/assignUserRole';
+import { unassignUserRole } from '/server/methods/accounts/unassignUserRole';
 import { clearUserAbout } from '/server/methods/accuse/clearUserAbout';
-import { archiveAndRemoveUsersForNewRound } from '/server/functions/round/archiveAndRemoveUsersForNewRound';
+import { banUser } from '/server/methods/accuse/banUser';
+import { adminSendGift } from '/server/methods/admin/adminSendGift';
+import { placeStone } from '/server/methods/miningMachine/placeStone';
+import {
+  archiveAndRemoveSingleUser,
+  archiveAndRemoveUsersForNewRound
+} from '/server/functions/round/archiveAndRemoveUsersForNewRound';
 import { pttUserFactory } from '/dev-utils/factories';
 
 import '/server/startup/accountsOnCreateUserHook';
@@ -166,5 +175,190 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     expect(archivedUser.syncVersion).to.equal(11);
     expect(archivedUser.nickname).to.be.undefined();
     expect(archivedUser.about).to.eql({ description: '' });
+  });
+
+  it('should retain concurrent assignUserRole, banUser, and adminSendGift saintStone updates after initial snapshot read', function() {
+    Meteor.users.update(userId, {
+      $set: {
+        'profile.syncVersion': 10,
+        'profile.roles': [],
+        'profile.ban': [],
+        'profile.stones.saint': 2
+      }
+    });
+    dbUserArchive.update(userId, {
+      $set: {
+        syncVersion: 10,
+        roles: [],
+        ban: [],
+        saintStones: 2
+      }
+    });
+
+    const superAdmin = {
+      _id: 'super-admin',
+      profile: { roles: ['superAdmin'] }
+    };
+    const fscAdmin = {
+      _id: 'fsc-admin',
+      profile: { roles: ['fscMember'] }
+    };
+
+    const originalArchiveUpdate = dbUserArchive.update.bind(dbUserArchive);
+    let didTriggerConcurrentMutations = false;
+
+    sinon.stub(dbUserArchive, 'update').callsFake((...args) => {
+      if (! didTriggerConcurrentMutations) {
+        didTriggerConcurrentMutations = true;
+        assignUserRole(superAdmin, {
+          userId,
+          role: 'fscMember',
+          reason: '換季前指派金管會'
+        });
+        banUser(fscAdmin, {
+          userId,
+          reason: '換季前禁言',
+          banType: 'chat'
+        });
+        adminSendGift(superAdmin, {
+          userType: 'specified',
+          giftType: 'saintStone',
+          amount: 4,
+          reason: '換季前補償聖晶石',
+          users: [userId]
+        });
+      }
+
+      return originalArchiveUpdate(...args);
+    });
+
+    try {
+      archiveAndRemoveUsersForNewRound();
+    }
+    finally {
+      dbUserArchive.update.restore();
+    }
+
+    expect(Meteor.users.find({}).count()).to.equal(0);
+
+    const archivedUser = dbUserArchive.findOne(userId);
+    expect(archivedUser.status).to.equal('archived');
+    expect(archivedUser.syncVersion).to.equal(13);
+    expect(archivedUser.roles).to.eql(['fscMember']);
+    expect(archivedUser.ban).to.eql(['chat']);
+    expect(archivedUser.saintStones).to.equal(6);
+  });
+
+  it('should re-sync before deleting Meteor.users if unassignUserRole, unban, and placeStone saint run before removal', function() {
+    const { miningMachineOperationTime } = Meteor.settings.public;
+    dbSeason.insert({
+      ordinal: 1,
+      beginDate: new Date(Date.now() - 86400000),
+      endDate: new Date(Date.now() + miningMachineOperationTime + 60000),
+      userCount: 1,
+      companiesCount: 1,
+      productCount: 0
+    });
+
+    Meteor.users.update(userId, {
+      $set: {
+        'profile.syncVersion': 10,
+        'profile.roles': ['fscMember'],
+        'profile.ban': ['chat'],
+        'profile.stones.saint': 5
+      }
+    });
+    dbUserArchive.update(userId, {
+      $set: {
+        syncVersion: 10,
+        roles: ['fscMember'],
+        ban: ['chat'],
+        saintStones: 5
+      }
+    });
+
+    const superAdmin = {
+      _id: 'super-admin',
+      profile: { roles: ['superAdmin'] }
+    };
+    const fscAdmin = {
+      _id: 'fsc-admin',
+      profile: { roles: ['fscMember'] }
+    };
+
+    const originalUsersRemove = Meteor.users.remove.bind(Meteor.users);
+    let didTriggerConcurrentUpdates = false;
+
+    sinon.stub(Meteor.users, 'remove').callsFake((...args) => {
+      if (! didTriggerConcurrentUpdates) {
+        didTriggerConcurrentUpdates = true;
+        unassignUserRole(superAdmin, {
+          userId,
+          role: 'fscMember',
+          reason: '換季前解除金管會'
+        });
+        banUser(fscAdmin, {
+          userId,
+          reason: '換季前解除禁言',
+          banType: 'chat'
+        });
+        placeStone({
+          userId,
+          companyId: 'round-test-company',
+          stoneType: 'saint'
+        });
+      }
+
+      return originalUsersRemove(...args);
+    });
+
+    try {
+      archiveAndRemoveUsersForNewRound();
+    }
+    finally {
+      Meteor.users.remove.restore();
+    }
+
+    expect(Meteor.users.find({}).count()).to.equal(0);
+
+    const archivedUser = dbUserArchive.findOne(userId);
+    expect(archivedUser.status).to.equal('archived');
+    expect(archivedUser.syncVersion).to.equal(13);
+    expect(archivedUser.roles).to.eql([]);
+    expect(archivedUser.ban).to.eql([]);
+    expect(archivedUser.saintStones).to.equal(4);
+  });
+
+  it('should never downgrade newer roles, ban, or saintStones in dbUserArchive from a stale snapshot', function() {
+    Meteor.users.update(userId, {
+      $set: {
+        'profile.syncVersion': 10,
+        'profile.roles': ['planner'],
+        'profile.ban': ['deal'],
+        'profile.stones.saint': 2
+      }
+    });
+    dbUserArchive.update(userId, {
+      $set: {
+        status: 'archived',
+        syncVersion: 12,
+        roles: ['fscMember'],
+        ban: ['chat'],
+        saintStones: 9
+      }
+    });
+
+    expect(() => {
+      archiveAndRemoveSingleUser(userId);
+    }).must.throw(Meteor.Error);
+
+    expect(Meteor.users.findOne(userId)).to.exist();
+
+    const archivedUser = dbUserArchive.findOne(userId);
+    expect(archivedUser.status).to.equal('archived');
+    expect(archivedUser.syncVersion).to.equal(12);
+    expect(archivedUser.roles).to.eql(['fscMember']);
+    expect(archivedUser.ban).to.eql(['chat']);
+    expect(archivedUser.saintStones).to.equal(9);
   });
 });
