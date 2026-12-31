@@ -186,6 +186,14 @@ const schema = new SimpleSchema({
         min: 0,
         optional: true
       },
+      // 進行中（尚未確認收尾）的跨集合石頭操作 ID，用於寫入結果不確定時辨識操作是否已提交（冪等）
+      stoneOps: {
+        type: Array,
+        optional: true
+      },
+      'stoneOps.$': {
+        type: String
+      },
       // 金錢數量
       money: {
         type: SimpleSchema.Integer,

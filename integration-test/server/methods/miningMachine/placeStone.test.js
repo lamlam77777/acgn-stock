@@ -58,41 +58,94 @@ describe('method placeStone', function() {
     placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error, '現在是挖礦機運轉時間，無法放石！ [403]');
   });
 
-  it('should not create or destroy stones if deducting the user stone throws', function() {
-    const stub = sinon.stub(Meteor.users, 'update').throws(new Error('模擬扣除石頭失敗'));
+  // 模擬「資料庫已提交寫入，但用戶端收到例外」：先執行原始寫入，再於第一次呼叫時拋出例外
+  function stubCommitThenThrowOnce(collection, method) {
+    const original = collection[method].bind(collection);
+    let thrown = false;
+
+    return sinon.stub(collection, method).callsFake((...args) => {
+      const result = original(...args);
+      if (! thrown) {
+        thrown = true;
+        throw new Error('模擬寫入已生效但回應失敗');
+      }
+
+      return result;
+    });
+  }
+
+  it('should clear the operation marker after a successful placement', function() {
+    placeStone({ userId, companyId, stoneType });
+    expect(Meteor.users.findOne(userId).profile.stoneOps || []).to.eql([]);
+  });
+
+  it('should not lose the stone if the deduction commits but the client receives an error', function() {
+    const stub = stubCommitThenThrowOnce(Meteor.users, 'update');
     try {
-      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Error, '模擬扣除石頭失敗');
+      placeStone({ userId, companyId, stoneType });
     }
     finally {
       stub.restore();
     }
 
-    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
-    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+    dbCompanyStones.find({ userId, companyId }).count().must.equal(1);
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount - 1);
+    expect(Meteor.users.findOne(userId).profile.stoneOps || []).to.eql([]);
   });
 
-  it('should remove the placement record if the user stone deduction affects no document', function() {
-    const stub = sinon.stub(Meteor.users, 'update').returns(0);
+  it('should keep exactly one record if the record insert commits but the client receives an error', function() {
+    const stub = stubCommitThenThrowOnce(dbCompanyStones, 'insert');
     try {
-      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error);
+      placeStone({ userId, companyId, stoneType });
     }
     finally {
       stub.restore();
     }
 
-    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
-    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+    dbCompanyStones.find({ userId, companyId }).count().must.equal(1);
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount - 1);
+    expect(Meteor.users.findOne(userId).profile.stoneOps || []).to.eql([]);
   });
 
-  it('should not deduct the user stone if creating the placement record fails', function() {
+  it('should refund the stone if the placement record can never be created', function() {
     const stub = sinon.stub(dbCompanyStones, 'insert').throws(new Error('模擬建立放置紀錄失敗'));
     try {
-      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Error, '模擬建立放置紀錄失敗');
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error, /\[500\]/);
     }
     finally {
       stub.restore();
     }
 
+    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
     Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+    expect(Meteor.users.findOne(userId).profile.stoneOps || []).to.eql([]);
+  });
+
+  it('should not create a record if the user stone deduction affects no document', function() {
+    const stub = sinon.stub(Meteor.users, 'update').returns(0);
+    try {
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error, /\[403\]/);
+    }
+    finally {
+      stub.restore();
+    }
+
+    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
+
+  it('should keep the operation marker and not refund if the record state cannot be confirmed', function() {
+    const insertStub = sinon.stub(dbCompanyStones, 'insert').throws(new Error('模擬建立放置紀錄失敗'));
+    const findStub = sinon.stub(dbCompanyStones, 'findOne').throws(new Error('模擬無法確認紀錄狀態'));
+    try {
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Error);
+    }
+    finally {
+      findStub.restore();
+      insertStub.restore();
+    }
+
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount - 1);
+    Meteor.users.findOne(userId).profile.stoneOps.length.must.equal(1);
   });
 });
