@@ -54,17 +54,31 @@ export function retrieveStone({ userId, companyId }, resourceLocked = false) {
 
   const { _id: companyStoneId, stoneType } = companyStoneData;
 
+  // 兩個集合無法使用交易（單機 MongoDB）：先移除放置紀錄並確認確實移除了一筆（避免重複領回），
+  // 再歸還石頭；歸還失敗（使用者消失、寫入例外）時還原放置紀錄，確保石頭不會憑空消失或憑空產生。
+  const removedCount = dbCompanyStones.remove({ _id: companyStoneId, userId, companyId });
+  if (! removedCount) {
+    throw new Meteor.Error(403, '您並未在此公司放置石頭！');
+  }
+
   const incFields = { [`profile.stones.${stoneType}`]: 1 };
   if (stoneType === 'saint') {
     incFields['profile.syncVersion'] = 1;
   }
 
-  const updatedCount = Meteor.users.update(userId, { $inc: incFields });
-  if (! updatedCount) {
-    throw new Meteor.Error(404, `找不到識別碼為 ${userId} 的使用者！`);
+  let updatedCount = 0;
+  try {
+    updatedCount = Meteor.users.update(userId, { $inc: incFields });
+  }
+  catch (err) {
+    dbCompanyStones.insert(companyStoneData);
+    throw err;
   }
 
-  dbCompanyStones.remove(companyStoneId);
+  if (! updatedCount) {
+    dbCompanyStones.insert(companyStoneData);
+    throw new Meteor.Error(404, `找不到識別碼為 ${userId} 的使用者！`);
+  }
 }
 
 limitMethod('retrieveStone');

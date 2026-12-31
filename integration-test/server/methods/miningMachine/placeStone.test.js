@@ -57,4 +57,42 @@ describe('method placeStone', function() {
     dbSeason.update(seasonId, { $set: { endDate: new Date(Date.now() + miningMachineOperationTime) } });
     placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error, '現在是挖礦機運轉時間，無法放石！ [403]');
   });
+
+  it('should not create or destroy stones if deducting the user stone throws', function() {
+    const stub = sinon.stub(Meteor.users, 'update').throws(new Error('模擬扣除石頭失敗'));
+    try {
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Error, '模擬扣除石頭失敗');
+    }
+    finally {
+      stub.restore();
+    }
+
+    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
+
+  it('should remove the placement record if the user stone deduction affects no document', function() {
+    const stub = sinon.stub(Meteor.users, 'update').returns(0);
+    try {
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Meteor.Error);
+    }
+    finally {
+      stub.restore();
+    }
+
+    expect(dbCompanyStones.findOne({ userId, companyId })).to.not.exist();
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
+
+  it('should not deduct the user stone if creating the placement record fails', function() {
+    const stub = sinon.stub(dbCompanyStones, 'insert').throws(new Error('模擬建立放置紀錄失敗'));
+    try {
+      placeStone.bind(null, { userId, companyId, stoneType }).must.throw(Error, '模擬建立放置紀錄失敗');
+    }
+    finally {
+      stub.restore();
+    }
+
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
 });

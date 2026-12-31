@@ -57,20 +57,31 @@ export function placeStone({ userId, companyId, stoneType }, resourceLocked = fa
 
   resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
 
+  // 兩個集合無法使用交易（單機 MongoDB）：先建立放置紀錄，再以 $gte: 1 條件扣除石頭；
+  // 扣除失敗（石頭不足、使用者消失、寫入例外）時移除剛建立的紀錄，確保石頭不會憑空消失或憑空產生。
+  const companyStoneId = dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
+
   const incFields = { [`profile.stones.${stoneType}`]: -1 };
   if (stoneType === 'saint') {
     incFields['profile.syncVersion'] = 1;
   }
 
-  const updatedCount = Meteor.users.update({
-    _id: userId,
-    [`profile.stones.${stoneType}`]: { $gte: 1 }
-  }, { $inc: incFields });
-  if (! updatedCount) {
-    throw new Meteor.Error(404, `找不到識別碼為 ${userId} 的使用者！`);
+  let updatedCount = 0;
+  try {
+    updatedCount = Meteor.users.update({
+      _id: userId,
+      [`profile.stones.${stoneType}`]: { $gte: 1 }
+    }, { $inc: incFields });
+  }
+  catch (err) {
+    dbCompanyStones.remove(companyStoneId);
+    throw err;
   }
 
-  dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
+  if (! updatedCount) {
+    dbCompanyStones.remove(companyStoneId);
+    throw new Meteor.Error(403, `${stoneDisplayName(stoneType)}的數量不足，或找不到識別碼為 ${userId} 的使用者！`);
+  }
 }
 
 limitMethod('placeStone');

@@ -5,6 +5,7 @@ import { dbUserArchive } from '/db/dbUserArchive';
 import {
   USER_ARCHIVE_LOCK_ID,
   ADMIN_GIFT_LOCK_ID,
+  ACCOUNT_CREATION_LOCK_ID,
   acquireLockWithWait,
   waitForLockIdsToDrain
 } from '/server/imports/threading/userArchiveLock';
@@ -258,7 +259,8 @@ export function archiveAndRemoveUsersForNewRound(options = {}) {
 
   const releaseArchiveLock = acquireLockWithWait('archiveAndRemoveUsersForNewRound', USER_ARCHIVE_LOCK_ID);
   try {
-    waitForLockIdsToDrain([ADMIN_GIFT_LOCK_ID]);
+    // 取得封存鎖後，新的建帳／恢復帳號已被拒絕；等待已開始的送禮與建帳流程完成後，再掃描所有使用者
+    waitForLockIdsToDrain([ADMIN_GIFT_LOCK_ID, ACCOUNT_CREATION_LOCK_ID]);
     sweepAndArchiveUsers(true);
   }
   finally {

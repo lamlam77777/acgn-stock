@@ -52,4 +52,45 @@ describe('method retrieveStone', function() {
     dbSeason.update(seasonId, { $set: { endDate: new Date(Date.now() + miningMachineOperationTime) } });
     retrieveStone.bind(null, { userId, companyId }).must.throw(Meteor.Error, '現在是挖礦機運轉時間，無法放石！ [403]');
   });
+
+  it('should restore the placement record if returning the stone to the user throws', function() {
+    const companyStonesId = dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
+    const stub = sinon.stub(Meteor.users, 'update').throws(new Error('模擬歸還石頭失敗'));
+    try {
+      retrieveStone.bind(null, { userId, companyId }).must.throw(Error, '模擬歸還石頭失敗');
+    }
+    finally {
+      stub.restore();
+    }
+
+    expect(dbCompanyStones.findOne(companyStonesId)).to.exist();
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
+
+  it('should restore the placement record if returning the stone affects no user document', function() {
+    const companyStonesId = dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
+    const stub = sinon.stub(Meteor.users, 'update').returns(0);
+    try {
+      retrieveStone.bind(null, { userId, companyId }).must.throw(Meteor.Error);
+    }
+    finally {
+      stub.restore();
+    }
+
+    expect(dbCompanyStones.findOne(companyStonesId)).to.exist();
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
+
+  it('should not return the stone twice if the placement record was already removed concurrently', function() {
+    dbCompanyStones.insert({ userId, companyId, stoneType, placedAt: new Date() });
+    const stub = sinon.stub(dbCompanyStones, 'remove').returns(0);
+    try {
+      retrieveStone.bind(null, { userId, companyId }).must.throw(Meteor.Error, '您並未在此公司放置石頭！ [403]');
+    }
+    finally {
+      stub.restore();
+    }
+
+    Meteor.users.findOne(userId).profile.stones[stoneType].must.equal(stoneCount);
+  });
 });

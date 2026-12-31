@@ -5,11 +5,16 @@ import { dbLog } from '/db/dbLog';
 import { dbUserArchive } from '/db/dbUserArchive';
 import { validateNickname, normalizeNickname } from '/common/imports/utils/nickname';
 import { debug } from '/server/imports/utils/debug';
+import { resourceManager } from '/server/imports/threading/resourceManager';
+import { USER_ARCHIVE_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 
 import '/common/accountsConfig';
 
 Accounts.onCreateUser((options, user) => {
   debug.log('onCreateUser', options);
+
+  // 換季或封存期間拒絕建立／恢復帳號（實際的互斥由 accountsInsertUserDocLock 以建帳鎖保證）
+  resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
 
   const { newUserInitialMoney, newUserBirthStones } = Meteor.settings.public;
   const rawProfile = (options && typeof options.profile === 'object' && options.profile) ? options.profile : {};
