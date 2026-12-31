@@ -6,6 +6,7 @@ import { dbFoundations } from '/db/dbFoundations';
 import { dbViolationCases } from '/db/dbViolationCases';
 import { dbLog } from '/db/dbLog';
 import { banTypeList } from '/db/users';
+import { withUserArchiveOperationLock } from '/server/imports/threading/userArchiveLock';
 import { debug } from '/server/imports/utils/debug';
 import { guardUser } from '/common/imports/guards';
 import { notifyUsersForFscLog } from './helpers';
@@ -29,105 +30,117 @@ export function banUser(currentUser, { userId, reason, banType, violationCaseId 
 
   guardUser(currentUser).checkHasRole('fscMember');
 
-  const targetUser = Meteor.users.findByIdOrThrow(userId, { fields: { 'profile.ban': 1 } });
-  const oldBanList = targetUser.profile.ban || [];
-
-  const isAlreadyBanned = oldBanList.includes(banType);
-  const shouldBan = ! isAlreadyBanned;
-
   if (violationCaseId) {
     dbViolationCases.findByIdOrThrow(violationCaseId, { fields: { _id: 1 } });
   }
 
-  if (shouldBan) {
-    Meteor.users.update(userId, {
-      $addToSet: { 'profile.ban': banType },
-      $inc: { 'profile.syncVersion': 1 }
-    });
-  }
-  else {
-    Meteor.users.update(userId, {
-      $pull: { 'profile.ban': banType },
-      $inc: { 'profile.syncVersion': 1 }
-    });
-  }
+  withUserArchiveOperationLock('banUser', [`user${userId}`], () => {
+    const targetUser = Meteor.users.findByIdOrThrow(userId, { fields: { 'profile.ban': 1 } });
+    const oldBanList = targetUser.profile.ban || [];
 
-  const logTypeMap = shouldBan ? {
-    accuse: '禁止舉報',
-    deal:  '禁止下單',
-    chat:  '禁止聊天',
-    advertise:  '禁止廣告',
-    editUserAbout: '禁止簡介',
-    manager:  '禁任經理'
-  } : {
-    accuse: '解除舉報',
-    deal: '解除下單',
-    chat: '解除聊天',
-    advertise: '解除廣告',
-    editUserAbout: '解除簡介',
-    manager: '解除禁任'
-  };
+    const isAlreadyBanned = oldBanList.includes(banType);
+    const shouldBan = ! isAlreadyBanned;
 
-  dbLog.insert({
-    logType: logTypeMap[banType],
-    userId: [currentUser._id, userId],
-    data: { reason, violationCaseId },
-    createdAt: new Date()
-  });
-
-  notifyUsersForFscLog(userId);
-
-  if (shouldBan && banType === 'manager') {
-    // 解職所有任職之經理與候選資格
-    dbCompanies
-      .find({ $or: [ { manager: userId }, { candidateList: userId } ] }, {
-        fields: { manager: 1, candidateList: 1, voteList: 1 }
+    const updatedCount = shouldBan
+      ? Meteor.users.update({
+        _id: userId,
+        'profile.ban': { $ne: banType }
+      }, {
+        $addToSet: { 'profile.ban': banType },
+        $inc: { 'profile.syncVersion': 1 }
       })
-      .forEach(({ _id: companyId, manager, candidateList, voteList }) => {
-        const setFields = {};
+      : Meteor.users.update({
+        _id: userId,
+        'profile.ban': banType
+      }, {
+        $pull: { 'profile.ban': banType },
+        $inc: { 'profile.syncVersion': 1 }
+      });
 
-        if (manager === userId) {
-          setFields.manager = '!none';
-        }
+    if (! updatedCount) {
+      if (! Meteor.users.findOne(userId, { fields: { _id: 1 } })) {
+        throw new Meteor.Error(404, `找不到識別碼為「${userId}」的使用者！`);
+      }
+      throw new Meteor.Error(409, '使用者禁令狀態已變更，請重新確認後再試！');
+    }
 
-        const candidateIndex = candidateList.indexOf(userId);
+    const logTypeMap = shouldBan ? {
+      accuse: '禁止舉報',
+      deal:  '禁止下單',
+      chat:  '禁止聊天',
+      advertise:  '禁止廣告',
+      editUserAbout: '禁止簡介',
+      manager:  '禁任經理'
+    } : {
+      accuse: '解除舉報',
+      deal: '解除下單',
+      chat: '解除聊天',
+      advertise: '解除廣告',
+      editUserAbout: '解除簡介',
+      manager: '解除禁任'
+    };
 
-        if (candidateIndex !== -1) {
-          const newCandidateList = [...candidateList];
-          newCandidateList.splice(candidateIndex, 1);
+    dbLog.insert({
+      logType: logTypeMap[banType],
+      userId: [currentUser._id, userId],
+      data: { reason, violationCaseId },
+      createdAt: new Date()
+    });
 
-          const newVoteList = [...voteList];
-          newVoteList.splice(candidateIndex, 1);
+    notifyUsersForFscLog(userId);
 
-          Object.assign(setFields, {
-            candidateList: newCandidateList,
-            voteList: newVoteList
+    if (shouldBan && banType === 'manager') {
+      // 解職所有任職之經理與候選資格
+      dbCompanies
+        .find({ $or: [ { manager: userId }, { candidateList: userId } ] }, {
+          fields: { manager: 1, candidateList: 1, voteList: 1 }
+        })
+        .forEach(({ _id: companyId, manager, candidateList, voteList }) => {
+          const setFields = {};
+
+          if (manager === userId) {
+            setFields.manager = '!none';
+          }
+
+          const candidateIndex = candidateList.indexOf(userId);
+
+          if (candidateIndex !== -1) {
+            const newCandidateList = [...candidateList];
+            newCandidateList.splice(candidateIndex, 1);
+
+            const newVoteList = [...voteList];
+            newVoteList.splice(candidateIndex, 1);
+
+            Object.assign(setFields, {
+              candidateList: newCandidateList,
+              voteList: newVoteList
+            });
+          }
+
+          dbCompanies.update(companyId, { $set: setFields });
+
+          dbLog.insert({
+            logType: '撤職紀錄',
+            userId: [currentUser._id, userId],
+            companyId,
+            data: { reason: '禁任經理時系統自動撤職', violationCaseId },
+            createdAt: new Date()
           });
-        }
-
-        dbCompanies.update(companyId, { $set: setFields });
-
-        dbLog.insert({
-          logType: '撤職紀錄',
-          userId: [currentUser._id, userId],
-          companyId,
-          data: { reason: '禁任經理時系統自動撤職', violationCaseId },
-          createdAt: new Date()
         });
-      });
 
-    // TODO: 使用 bulk
-    dbFoundations.find({ manager: userId }, { fields: { _id: 1 } })
-      .forEach(({ _id: companyId }) => {
-        dbFoundations.update(companyId, { $set: { manager: '!none' } });
+      // TODO: 使用 bulk
+      dbFoundations.find({ manager: userId }, { fields: { _id: 1 } })
+        .forEach(({ _id: companyId }) => {
+          dbFoundations.update(companyId, { $set: { manager: '!none' } });
 
-        dbLog.insert({
-          logType: '撤職紀錄',
-          userId: [currentUser._id, userId],
-          companyId,
-          data: { reason: '禁任經理時系統自動撤職', violationCaseId },
-          createdAt: new Date()
+          dbLog.insert({
+            logType: '撤職紀錄',
+            userId: [currentUser._id, userId],
+            companyId,
+            data: { reason: '禁任經理時系統自動撤職', violationCaseId },
+            createdAt: new Date()
+          });
         });
-      });
-  }
+    }
+  });
 }

@@ -9,6 +9,8 @@ import {
 } from '/server/methods/accounts/editUserAbout';
 import { debug } from '/server/imports/utils/debug';
 import { limitMethod } from '/server/imports/utils/rateLimit';
+import { resourceManager } from '/server/imports/threading/resourceManager';
+import { USER_ARCHIVE_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 import { guardUser } from '/common/imports/guards';
 import { notifyUsersForFscLog } from './helpers';
 
@@ -30,6 +32,7 @@ export function clearUserAbout(currentUser, { userId, reason, violationCaseId })
   debug.log('clearUserAbout', { user: currentUser, userId, reason, violationCaseId });
 
   guardUser(currentUser).checkHasRole('fscMember');
+  resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
 
   if (violationCaseId) {
     dbViolationCases.findByIdOrThrow(violationCaseId, { fields: { _id: 1 } });

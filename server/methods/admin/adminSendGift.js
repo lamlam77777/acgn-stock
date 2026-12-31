@@ -1,7 +1,9 @@
 import { Meteor } from 'meteor/meteor';
 import { check, Match } from 'meteor/check';
+import { _ } from 'meteor/underscore';
 
 import { computeActiveUserIds } from '/server/imports/utils/computeActiveUserIds';
+import { ADMIN_GIFT_LOCK_ID, withUserArchiveOperationLock } from '/server/imports/threading/userArchiveLock';
 import { dbLog } from '/db/dbLog';
 import { debug } from '/server/imports/utils/debug';
 import { guardUser } from '/common/imports/guards';
@@ -102,46 +104,59 @@ export function adminSendGift(currentUser, { userType, giftType, amount, reason,
       throw new Meteor.Error(403, '不合法的禮物類型！');
   }
 
-  const userFilter = {};
+  withUserArchiveOperationLock('adminSendGift', [ADMIN_GIFT_LOCK_ID], () => {
+    const userFilter = {};
+    let uniqueTargetUsers = null;
 
-  switch (userType) {
-    case 'all':
-      // no-op
-      break;
-    case 'active':
-      userFilter._id = { $in: computeActiveUserIds() };
-      break;
-    case 'recentlyLoggedIn':
-      userFilter['status.lastLogin.date'] = { $gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
-      break;
-    case 'specified':
-      userFilter._id = { $in: users };
-      break;
-    default:
-      throw new Meteor.Error(403, '不合法的玩家類型！');
-  }
+    switch (userType) {
+      case 'all':
+        // no-op
+        break;
+      case 'active':
+        userFilter._id = { $in: computeActiveUserIds() };
+        break;
+      case 'recentlyLoggedIn':
+        userFilter['status.lastLogin.date'] = { $gte: new Date(Date.now() - days * 24 * 60 * 60 * 1000) };
+        break;
+      case 'specified':
+        uniqueTargetUsers = _.uniq(users);
+        if (Meteor.users.find({ _id: { $in: uniqueTargetUsers } }, { fields: { _id: 1 } }).count() !== uniqueTargetUsers.length) {
+          throw new Meteor.Error(404, '找不到指定的目標玩家！');
+        }
+        userFilter._id = { $in: uniqueTargetUsers };
+        break;
+      default:
+        throw new Meteor.Error(403, '不合法的玩家類型！');
+    }
 
-  Meteor.users.update(userFilter, userModifier, { multi: true });
+    const updatedCount = Meteor.users.update(userFilter, userModifier, { multi: true });
+    if (! updatedCount) {
+      throw new Meteor.Error(404, '沒有任何符合條件的目標玩家可供發送禮物！');
+    }
+    if (userType === 'specified' && updatedCount !== uniqueTargetUsers.length) {
+      throw new Meteor.Error(409, '部分指定玩家資料於送禮期間發生變動，請重新確認後再試！');
+    }
 
-  const logUserIds = [currentUser._id];
+    const logUserIds = [currentUser._id];
 
-  if (userType === 'specified') {
-    logUserIds.push(...users);
-  }
-  else {
-    logUserIds.push('!all');
-  }
+    if (userType === 'specified') {
+      logUserIds.push(...uniqueTargetUsers);
+    }
+    else {
+      logUserIds.push('!all');
+    }
 
-  const logData = { userType, giftType, amount, reason };
+    const logData = { userType, giftType, amount, reason };
 
-  if (userType === 'recentlyLoggedIn') {
-    logData.days = days;
-  }
+    if (userType === 'recentlyLoggedIn') {
+      logData.days = days;
+    }
 
-  dbLog.insert({
-    logType: '營運送禮',
-    userId: logUserIds,
-    data: logData,
-    createdAt: new Date()
+    dbLog.insert({
+      logType: '營運送禮',
+      userId: logUserIds,
+      data: logData,
+      createdAt: new Date()
+    });
   });
 }

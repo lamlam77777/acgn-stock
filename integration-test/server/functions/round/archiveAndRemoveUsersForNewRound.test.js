@@ -4,8 +4,11 @@ import { resetDatabase } from 'meteor/xolvio:cleaner';
 import expect from 'must';
 import sinon from 'sinon';
 
+import { dbLog } from '/db/dbLog';
+import { dbResourceLock } from '/db/dbResourceLock';
 import { dbSeason } from '/db/dbSeason';
 import { dbUserArchive } from '/db/dbUserArchive';
+import { USER_ARCHIVE_LOCK_ID, ADMIN_GIFT_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 import { editUserAbout } from '/server/methods/accounts/editUserAbout';
 import { assignUserRole } from '/server/methods/accounts/assignUserRole';
 import { unassignUserRole } from '/server/methods/accounts/unassignUserRole';
@@ -103,7 +106,7 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     });
 
     try {
-      archiveAndRemoveUsersForNewRound();
+      archiveAndRemoveUsersForNewRound({ useResourceLock: false });
     }
     finally {
       dbUserArchive.update.restore();
@@ -162,7 +165,7 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     });
 
     try {
-      archiveAndRemoveUsersForNewRound();
+      archiveAndRemoveUsersForNewRound({ useResourceLock: false });
     }
     finally {
       Meteor.users.remove.restore();
@@ -233,7 +236,7 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     });
 
     try {
-      archiveAndRemoveUsersForNewRound();
+      archiveAndRemoveUsersForNewRound({ useResourceLock: false });
     }
     finally {
       dbUserArchive.update.restore();
@@ -313,7 +316,7 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     });
 
     try {
-      archiveAndRemoveUsersForNewRound();
+      archiveAndRemoveUsersForNewRound({ useResourceLock: false });
     }
     finally {
       Meteor.users.remove.restore();
@@ -360,5 +363,317 @@ describe('function archiveAndRemoveUsersForNewRound', function() {
     expect(archivedUser.roles).to.eql(['fscMember']);
     expect(archivedUser.ban).to.eql(['chat']);
     expect(archivedUser.saintStones).to.equal(9);
+  });
+
+  it('should reject and skip logging when round archive removes user after admin method read and before update', function() {
+    const superAdmin = {
+      _id: 'super-admin',
+      profile: { roles: ['superAdmin'] }
+    };
+    const fscAdmin = {
+      _id: 'fsc-admin',
+      profile: { roles: ['fscMember'] }
+    };
+
+    const runReverseRaceCase = ({ setupFn, actionFn, expectedLogType, verifyArchiveFn }) => {
+      const targetUserId = Accounts.createUser(pttUserFactory.build());
+      setupFn(targetUserId);
+
+      const originalUsersUpdate = Meteor.users.update.bind(Meteor.users);
+      let didArchiveBeforeUpdate = false;
+
+      sinon.stub(Meteor.users, 'update').callsFake((...args) => {
+        if (! didArchiveBeforeUpdate) {
+          didArchiveBeforeUpdate = true;
+          archiveAndRemoveSingleUser(targetUserId);
+        }
+
+        return originalUsersUpdate(...args);
+      });
+
+      try {
+        expect(() => {
+          actionFn(targetUserId);
+        }).must.throw(Meteor.Error);
+      }
+      finally {
+        Meteor.users.update.restore();
+      }
+
+      expect(dbLog.find({ logType: expectedLogType }).count()).to.equal(0);
+      verifyArchiveFn(dbUserArchive.findOne(targetUserId));
+    };
+
+    runReverseRaceCase({
+      setupFn: (targetId) => {
+        Meteor.users.update(targetId, { $set: { 'profile.roles': [] } });
+      },
+      actionFn: (targetId) => {
+        assignUserRole(superAdmin, {
+          userId: targetId,
+          role: 'fscMember',
+          reason: '反向競態指派'
+        });
+      },
+      expectedLogType: '身份指派',
+      verifyArchiveFn: (archived) => {
+        expect(archived.roles).to.eql([]);
+      }
+    });
+
+    runReverseRaceCase({
+      setupFn: (targetId) => {
+        Meteor.users.update(targetId, { $set: { 'profile.roles': ['fscMember'] } });
+      },
+      actionFn: (targetId) => {
+        unassignUserRole(superAdmin, {
+          userId: targetId,
+          role: 'fscMember',
+          reason: '反向競態解除'
+        });
+      },
+      expectedLogType: '身份解除',
+      verifyArchiveFn: (archived) => {
+        expect(archived.roles).to.eql(['fscMember']);
+      }
+    });
+
+    runReverseRaceCase({
+      setupFn: (targetId) => {
+        Meteor.users.update(targetId, { $set: { 'profile.ban': [] } });
+      },
+      actionFn: (targetId) => {
+        banUser(fscAdmin, {
+          userId: targetId,
+          reason: '反向競態禁言',
+          banType: 'chat'
+        });
+      },
+      expectedLogType: '禁止聊天',
+      verifyArchiveFn: (archived) => {
+        expect(archived.ban).to.eql([]);
+      }
+    });
+
+    runReverseRaceCase({
+      setupFn: (targetId) => {
+        Meteor.users.update(targetId, { $set: { 'profile.stones.saint': 3 } });
+      },
+      actionFn: (targetId) => {
+        adminSendGift(superAdmin, {
+          userType: 'specified',
+          giftType: 'saintStone',
+          amount: 5,
+          reason: '反向競態指定送禮',
+          users: [targetId]
+        });
+      },
+      expectedLogType: '營運送禮',
+      verifyArchiveFn: (archived) => {
+        expect(archived.saintStones).to.equal(3);
+      }
+    });
+
+    // 清空所有使用者以驗證 userType: 'all' 在更新筆數為 0 時也不得寫入成功紀錄
+    Meteor.users.remove({});
+    expect(() => {
+      adminSendGift(superAdmin, {
+        userType: 'all',
+        giftType: 'saintStone',
+        amount: 2,
+        reason: '無目標全體送禮'
+      });
+    }).must.throw(Meteor.Error);
+    expect(dbLog.find({ logType: '營運送禮' }).count()).to.equal(0);
+  });
+
+  it('should reject admin and user profile mutations on server when season or userArchive lock is active', function() {
+    const superAdmin = {
+      _id: 'super-admin',
+      profile: { roles: ['superAdmin'] }
+    };
+    const fscAdmin = {
+      _id: 'fsc-admin',
+      profile: { roles: ['fscMember'] }
+    };
+
+    const assertAllRejected = (lockId) => {
+      dbResourceLock.insert({
+        _id: lockId,
+        task: 'doRoundWorks',
+        threadId: 'test-thread',
+        time: new Date()
+      });
+
+      try {
+        expect(() => {
+          assignUserRole(superAdmin, {
+            userId,
+            role: 'fscMember',
+            reason: '鎖定期間指派'
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+
+        expect(() => {
+          unassignUserRole(superAdmin, {
+            userId,
+            role: 'fscMember',
+            reason: '鎖定期間解除'
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+
+        expect(() => {
+          banUser(fscAdmin, {
+            userId,
+            reason: '鎖定期間禁言',
+            banType: 'chat'
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+
+        expect(() => {
+          adminSendGift(superAdmin, {
+            userType: 'specified',
+            giftType: 'saintStone',
+            amount: 1,
+            reason: '鎖定期間送禮',
+            users: [userId]
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+
+        expect(() => {
+          editUserAbout(userId, {
+            description: '鎖定期間修改簡介',
+            picture: null,
+            nickname: '新暱稱'
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+
+        expect(() => {
+          clearUserAbout(fscAdmin, {
+            userId,
+            reason: '鎖定期間清除簡介'
+          });
+        }).must.throw(Meteor.Error, /\[503\]/);
+      }
+      finally {
+        dbResourceLock.remove(lockId);
+      }
+    };
+
+    assertAllRejected('season');
+    assertAllRejected(USER_ARCHIVE_LOCK_ID);
+
+    expect(dbLog.find({
+      logType: {
+        $in: ['身份指派', '身份解除', '禁止聊天', '營運送禮', '修改暱稱', '清除簡介']
+      }
+    }).count()).to.equal(0);
+  });
+
+  it('should wait for in-flight user and adminSendGift locks before archiving users for new round', function() {
+    const userLockId = `user${userId}`;
+    dbResourceLock.insert({
+      _id: ADMIN_GIFT_LOCK_ID,
+      task: 'adminSendGift',
+      threadId: 'inflight-gift',
+      time: new Date()
+    });
+    dbResourceLock.insert({
+      _id: userLockId,
+      task: 'assignUserRole',
+      threadId: 'inflight-role',
+      time: new Date()
+    });
+
+    const originalSleep = Meteor._sleepForMs;
+    let sleepCount = 0;
+
+    sinon.stub(Meteor, '_sleepForMs').callsFake(() => {
+      sleepCount += 1;
+      if (sleepCount === 1) {
+        // 模擬進行中的送禮與指派操作完成並釋放鎖
+        Meteor.users.update(userId, {
+          $addToSet: { 'profile.roles': 'fscMember' },
+          $inc: {
+            'profile.stones.saint': 5,
+            'profile.syncVersion': 2
+          }
+        });
+        dbResourceLock.remove(ADMIN_GIFT_LOCK_ID);
+        dbResourceLock.remove(userLockId);
+      }
+    });
+
+    try {
+      archiveAndRemoveUsersForNewRound();
+    }
+    finally {
+      if (Meteor._sleepForMs.restore) {
+        Meteor._sleepForMs.restore();
+      }
+      else {
+        Meteor._sleepForMs = originalSleep;
+      }
+    }
+
+    expect(sleepCount).to.be.above(0);
+    expect(Meteor.users.find({}).count()).to.equal(0);
+    expect(dbResourceLock.find({}).count()).to.equal(0);
+
+    const archivedUser = dbUserArchive.findOne(userId);
+    expect(archivedUser.status).to.equal('archived');
+    expect(archivedUser.roles).to.eql(['fscMember']);
+    expect(archivedUser.saintStones).to.equal(5);
+    expect(archivedUser.syncVersion).to.equal(2);
+  });
+
+  it('should re-sync before deleting Meteor.users if lastNicknameChangedAt changes without version bump', function() {
+    const initialChangedAt = new Date('2026-12-20T00:00:00.000Z');
+    const updatedChangedAt = new Date('2026-12-25T12:00:00.000Z');
+
+    Meteor.users.update(userId, {
+      $set: {
+        'profile.nickname': '測試玩家',
+        'profile.lastNicknameChangedAt': initialChangedAt,
+        'profile.syncVersion': 10
+      }
+    });
+    dbUserArchive.update(userId, {
+      $set: {
+        nickname: '測試玩家',
+        lastNicknameChangedAt: initialChangedAt,
+        syncVersion: 10
+      }
+    });
+
+    const originalUsersRemove = Meteor.users.remove.bind(Meteor.users);
+    let didMutateCooldown = false;
+
+    sinon.stub(Meteor.users, 'remove').callsFake((...args) => {
+      if (! didMutateCooldown) {
+        didMutateCooldown = true;
+        Meteor.users.update(userId, {
+          $set: {
+            'profile.lastNicknameChangedAt': updatedChangedAt
+          }
+        });
+      }
+
+      return originalUsersRemove(...args);
+    });
+
+    try {
+      archiveAndRemoveUsersForNewRound({ useResourceLock: false });
+    }
+    finally {
+      Meteor.users.remove.restore();
+    }
+
+    expect(Meteor.users.find({}).count()).to.equal(0);
+
+    const archivedUser = dbUserArchive.findOne(userId);
+    expect(archivedUser.status).to.equal('archived');
+    expect(archivedUser.syncVersion).to.equal(10);
+    expect(archivedUser.lastNicknameChangedAt.getTime()).to.equal(updatedChangedAt.getTime());
   });
 });

@@ -3,6 +3,7 @@ import { check } from 'meteor/check';
 
 import { dbLog } from '/db/dbLog';
 import { roleDisplayName, isRoleManageable } from '/db/users';
+import { withUserArchiveOperationLock } from '/server/imports/threading/userArchiveLock';
 import { debug } from '/server/imports/utils/debug';
 import { limitMethod } from '/server/imports/utils/rateLimit';
 
@@ -26,21 +27,33 @@ export function unassignUserRole(currentUser, { userId, role, reason }) {
 
   const { _id: currentUserId } = currentUser;
 
-  const user = Meteor.users.findByIdOrThrow(userId, { fields: { 'profile.roles': 1 } });
+  withUserArchiveOperationLock('unassignUserRole', [`user${userId}`], () => {
+    const user = Meteor.users.findByIdOrThrow(userId, { fields: { 'profile.roles': 1 } });
 
-  if (! user.profile.roles.includes(role)) {
-    throw new Meteor.Error(404, `使用者 ${userId} 並不具有 ${roleDisplayName(role)} 的身份！`);
-  }
+    if (! user.profile.roles.includes(role)) {
+      throw new Meteor.Error(404, `使用者 ${userId} 並不具有 ${roleDisplayName(role)} 的身份！`);
+    }
 
-  Meteor.users.update(userId, {
-    $pull: { 'profile.roles': role },
-    $inc: { 'profile.syncVersion': 1 }
-  });
-  dbLog.insert({
-    logType: '身份解除',
-    userId: [currentUserId, userId],
-    data: { role, reason },
-    createdAt: new Date()
+    const updatedCount = Meteor.users.update({
+      _id: userId,
+      'profile.roles': role
+    }, {
+      $pull: { 'profile.roles': role },
+      $inc: { 'profile.syncVersion': 1 }
+    });
+    if (! updatedCount) {
+      if (! Meteor.users.findOne(userId, { fields: { _id: 1 } })) {
+        throw new Meteor.Error(404, `找不到識別碼為「${userId}」的使用者！`);
+      }
+      throw new Meteor.Error(404, `使用者 ${userId} 並不具有 ${roleDisplayName(role)} 的身份！`);
+    }
+
+    dbLog.insert({
+      logType: '身份解除',
+      userId: [currentUserId, userId],
+      data: { role, reason },
+      createdAt: new Date()
+    });
   });
 }
 

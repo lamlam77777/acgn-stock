@@ -2,6 +2,7 @@ import { Meteor } from 'meteor/meteor';
 import { check, Match } from 'meteor/check';
 
 import { resourceManager } from '/server/imports/threading/resourceManager';
+import { USER_ARCHIVE_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 import { dbLog } from '/db/dbLog';
 import { debug } from '/server/imports/utils/debug';
 import { limitMethod } from '/server/imports/utils/rateLimit';
@@ -45,7 +46,7 @@ export function buyStone({ userId, stoneType, amount }, resourceLocked = false) 
   }
 
   if (! resourceLocked) {
-    resourceManager.throwErrorIsResourceIsLock([`user${userId}`]);
+    resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID, `user${userId}`]);
     // 先鎖定資源，再重跑一次 function 進行運算
     resourceManager.request('buyStone', [`user${userId}`], (release) => {
       buyStone({ userId, stoneType, amount }, true);
@@ -55,6 +56,8 @@ export function buyStone({ userId, stoneType, amount }, resourceLocked = false) 
     return;
   }
 
+  resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
+
   const incFields = {
     'profile.money': -cost,
     [`profile.stones.${stoneType}`]: amount
@@ -63,7 +66,11 @@ export function buyStone({ userId, stoneType, amount }, resourceLocked = false) 
     incFields['profile.syncVersion'] = 1;
   }
 
-  Meteor.users.update(userId, { $inc: incFields });
+  const updatedCount = Meteor.users.update(userId, { $inc: incFields });
+  if (! updatedCount) {
+    throw new Meteor.Error(404, `找不到識別碼為 ${userId} 的使用者！`);
+  }
+
   dbLog.insert({
     logType: '購買得石',
     userId: [userId],

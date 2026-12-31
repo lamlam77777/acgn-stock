@@ -6,6 +6,7 @@ import { dbSeason } from '/db/dbSeason';
 import { limitMethod } from '/server/imports/utils/rateLimit';
 import { debug } from '/server/imports/utils/debug';
 import { resourceManager } from '/server/imports/threading/resourceManager';
+import { USER_ARCHIVE_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 
 Meteor.methods({
   retrieveStone({ companyId }) {
@@ -39,6 +40,7 @@ export function retrieveStone({ userId, companyId }, resourceLocked = false) {
   }
 
   if (! resourceLocked) {
+    resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID, `company${companyId}`, `user${userId}`]);
     // 先鎖定資源，再重新跑一次 function 進行運算
     resourceManager.request('placeStone', [`company${companyId}`, `user${userId}`], (release) => {
       retrieveStone({ userId, companyId }, true);
@@ -48,6 +50,8 @@ export function retrieveStone({ userId, companyId }, resourceLocked = false) {
     return;
   }
 
+  resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
+
   const { _id: companyStoneId, stoneType } = companyStoneData;
 
   const incFields = { [`profile.stones.${stoneType}`]: 1 };
@@ -55,8 +59,12 @@ export function retrieveStone({ userId, companyId }, resourceLocked = false) {
     incFields['profile.syncVersion'] = 1;
   }
 
+  const updatedCount = Meteor.users.update(userId, { $inc: incFields });
+  if (! updatedCount) {
+    throw new Meteor.Error(404, `找不到識別碼為 ${userId} 的使用者！`);
+  }
+
   dbCompanyStones.remove(companyStoneId);
-  Meteor.users.update(userId, { $inc: incFields });
 }
 
 limitMethod('retrieveStone');

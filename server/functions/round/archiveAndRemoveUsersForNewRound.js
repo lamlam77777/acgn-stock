@@ -3,12 +3,38 @@ import { _ } from 'meteor/underscore';
 
 import { dbUserArchive } from '/db/dbUserArchive';
 import {
+  USER_ARCHIVE_LOCK_ID,
+  ADMIN_GIFT_LOCK_ID,
+  acquireLockWithWait,
+  waitForLockIdsToDrain
+} from '/server/imports/threading/userArchiveLock';
+import {
   buildSyncVersionCondition,
   buildNicknameCondition
 } from '/server/methods/accounts/editUserAbout';
 
 const MAX_PER_USER_ARCHIVE_RETRIES = 20;
 const MAX_SWEEP_PASSES = 10;
+
+function isSameOptionalDate(dateA, dateB) {
+  const timeA = dateA instanceof Date ? dateA.getTime() : null;
+  const timeB = dateB instanceof Date ? dateB.getTime() : null;
+
+  return timeA === timeB;
+}
+
+function buildLastNicknameChangedAtCondition(expectedDate) {
+  if (! expectedDate) {
+    return {
+      $or: [
+        { 'profile.lastNicknameChangedAt': { $exists: false } },
+        { 'profile.lastNicknameChangedAt': null }
+      ]
+    };
+  }
+
+  return { 'profile.lastNicknameChangedAt': expectedDate };
+}
 
 function normalizeAboutSnapshot(about) {
   const result = {
@@ -66,6 +92,7 @@ function isArchiveAlignedWithSnapshot(verifiedArchive, expectedArchive) {
     _.isEqual(archiveBan, expectedArchive.ban) &&
     archiveSaintStones === expectedArchive.saintStones &&
     archiveNickname === expectedArchive.nickname &&
+    isSameOptionalDate(verifiedArchive.lastNicknameChangedAt, expectedArchive.lastNicknameChangedAt) &&
     _.isEqual(normalizeAboutSnapshot(verifiedArchive.about), expectedArchive.about)
   );
 }
@@ -86,6 +113,7 @@ export function archiveAndRemoveSingleUser(userId) {
     const normalizedSaintStones = Math.max(0, rawSaintStones);
     const normalizedAbout = normalizeAboutSnapshot(userData.about);
     const currentNickname = profile.nickname || null;
+    const currentLastNicknameChangedAt = profile.lastNicknameChangedAt instanceof Date ? profile.lastNicknameChangedAt : null;
 
     const archiveSet = {
       status: 'archived',
@@ -106,8 +134,8 @@ export function archiveAndRemoveSingleUser(userId) {
       archiveUnset.nickname = '';
     }
 
-    if (profile.lastNicknameChangedAt) {
-      archiveSet.lastNicknameChangedAt = profile.lastNicknameChangedAt;
+    if (currentLastNicknameChangedAt) {
+      archiveSet.lastNicknameChangedAt = currentLastNicknameChangedAt;
     }
     else {
       archiveUnset.lastNicknameChangedAt = '';
@@ -150,6 +178,7 @@ export function archiveAndRemoveSingleUser(userId) {
         ban: 1,
         saintStones: 1,
         nickname: 1,
+        lastNicknameChangedAt: 1,
         about: 1
       }
     });
@@ -162,6 +191,7 @@ export function archiveAndRemoveSingleUser(userId) {
       ban: normalizedBan,
       saintStones: normalizedSaintStones,
       nickname: currentNickname,
+      lastNicknameChangedAt: currentLastNicknameChangedAt,
       about: normalizedAbout
     };
 
@@ -173,6 +203,7 @@ export function archiveAndRemoveSingleUser(userId) {
         $and: [
           buildSyncVersionCondition(userSyncVersion),
           buildNicknameCondition(currentNickname),
+          buildLastNicknameChangedAtCondition(currentLastNicknameChangedAt),
           buildArraySnapshotCondition('profile.roles', normalizedRoles),
           buildArraySnapshotCondition('profile.ban', normalizedBan),
           buildSaintStonesSnapshotCondition(rawSaintStones)
@@ -188,7 +219,7 @@ export function archiveAndRemoveSingleUser(userId) {
   throw new Meteor.Error(503, `封存使用者「${userId}」時發生持續性併發衝突！`);
 }
 
-export function archiveAndRemoveUsersForNewRound() {
+function sweepAndArchiveUsers(useResourceLock) {
   for (let pass = 0; pass < MAX_SWEEP_PASSES; pass += 1) {
     const remainingUsers = Meteor.users.find({}, { fields: { _id: 1 } }).fetch();
     if (remainingUsers.length === 0) {
@@ -196,11 +227,41 @@ export function archiveAndRemoveUsersForNewRound() {
     }
 
     remainingUsers.forEach(({ _id }) => {
-      archiveAndRemoveSingleUser(_id);
+      if (! useResourceLock) {
+        archiveAndRemoveSingleUser(_id);
+
+        return;
+      }
+
+      const releaseUserLock = acquireLockWithWait('archiveAndRemoveSingleUser', `user${_id}`);
+      try {
+        archiveAndRemoveSingleUser(_id);
+      }
+      finally {
+        releaseUserLock();
+      }
     });
   }
 
   if (Meteor.users.find({}, { fields: { _id: 1 } }).count() > 0) {
     throw new Meteor.Error(503, '換季封存使用者資料未能於重試上限內收斂完成！');
+  }
+}
+
+export function archiveAndRemoveUsersForNewRound(options = {}) {
+  const useResourceLock = options.useResourceLock !== false;
+  if (! useResourceLock) {
+    sweepAndArchiveUsers(false);
+
+    return;
+  }
+
+  const releaseArchiveLock = acquireLockWithWait('archiveAndRemoveUsersForNewRound', USER_ARCHIVE_LOCK_ID);
+  try {
+    waitForLockIdsToDrain([ADMIN_GIFT_LOCK_ID]);
+    sweepAndArchiveUsers(true);
+  }
+  finally {
+    releaseArchiveLock();
   }
 }

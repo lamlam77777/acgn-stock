@@ -8,6 +8,8 @@ import { validateAndNormalizeNicknameOrThrow } from '/common/imports/utils/nickn
 import { checkImageUrl } from '/server/imports/utils/checkImageUrl';
 import { limitMethod } from '/server/imports/utils/rateLimit';
 import { debug } from '/server/imports/utils/debug';
+import { resourceManager } from '/server/imports/threading/resourceManager';
+import { USER_ARCHIVE_LOCK_ID } from '/server/imports/threading/userArchiveLock';
 
 const DEFAULT_NICKNAME_COOLDOWN_MS = 86400000;
 const MAX_CAS_RETRIES = 10;
@@ -99,6 +101,8 @@ Meteor.methods({
 export function editUserAbout(userId, newUserAbout) {
   debug.log('editUserAbout', { userId, newUserAbout });
 
+  resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
+
   const userFields = {
     'profile.ban': 1,
     'profile.nickname': 1,
@@ -146,6 +150,8 @@ export function editUserAbout(userId, newUserAbout) {
   }
 
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt += 1) {
+    resourceManager.throwErrorIsResourceIsLock(['season', USER_ARCHIVE_LOCK_ID]);
+
     const currentUser = (attempt === 0 && ! didYieldForImageCheck)
       ? initialUser
       : Meteor.users.findByIdOrThrow(userId, { fields: userFields });
